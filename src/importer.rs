@@ -5,7 +5,10 @@ use std::{
     collections::HashSet,
     fs,
     path::{Path, PathBuf},
-    sync::mpsc::SyncSender,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::SyncSender,
+    },
 };
 use walkdir::WalkDir;
 
@@ -29,7 +32,7 @@ pub fn supported(path: &Path) -> bool {
         })
 }
 
-/// Decodifica e miniature fuori dal thread UI. Non segue link simbolici.
+/// Decodifica e miniature fuori dal thread UI, in parallelo. Non segue link simbolici.
 pub fn import(
     paths: Vec<PathBuf>,
     recursive: bool,
@@ -37,11 +40,17 @@ pub fn import(
     tx: SyncSender<ImportEvent>,
 ) {
     let mut seen = known;
+    let mut targets: Vec<(PathBuf, PathBuf)> = Vec::new();
     for path in paths {
         let canonical = match path.canonicalize() {
             Ok(path) => path,
             Err(err) => {
-                let _ = tx.send(ImportEvent::Error(format!("{}: {err}", path.display())));
+                if tx
+                    .send(ImportEvent::Error(format!("{}: {err}", path.display())))
+                    .is_err()
+                {
+                    return;
+                }
                 continue;
             }
         };
@@ -54,46 +63,69 @@ pub fn import(
             {
                 match entry {
                     Ok(entry) if entry.file_type().is_file() && supported(entry.path()) => {
-                        if !emit(entry.path(), &canonical, &mut seen, &tx) {
-                            return;
+                        let entry_path = entry.into_path();
+                        if seen.insert(entry_path.clone()) {
+                            targets.push((entry_path, canonical.clone()));
                         }
                     }
-                    Err(err) => {
-                        let _ = tx.send(ImportEvent::Error(err.to_string()));
+                    Err(err) if tx.send(ImportEvent::Error(err.to_string())).is_err() => {
+                        return;
                     }
                     _ => {}
                 }
             }
         } else if supported(&canonical) {
             if let Some(root) = canonical.parent() {
-                if !emit(&canonical, root, &mut seen, &tx) {
-                    return;
+                if seen.insert(canonical.clone()) {
+                    targets.push((canonical.clone(), root.to_owned()));
                 }
             }
-        } else {
-            let _ = tx.send(ImportEvent::Error(format!(
+        } else if tx
+            .send(ImportEvent::Error(format!(
                 "Formato non supportato: {}",
                 canonical.display()
-            )));
+            )))
+            .is_err()
+        {
+            return;
         }
     }
-    let _ = tx.send(ImportEvent::Finished);
-}
-
-fn emit(
-    path: &Path,
-    root: &Path,
-    seen: &mut HashSet<PathBuf>,
-    tx: &SyncSender<ImportEvent>,
-) -> bool {
-    if !seen.insert(path.to_owned()) {
-        return true;
+    if !targets.is_empty() {
+        let workers = std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(2)
+            .min(8)
+            .min(targets.len())
+            .max(1);
+        let next = AtomicUsize::new(0);
+        let stopped = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let targets = &targets;
+                let next = &next;
+                let stopped = &stopped;
+                let tx = tx.clone();
+                scope.spawn(move || loop {
+                    if stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((path, root)) = targets.get(index) else {
+                        break;
+                    };
+                    let event = match load(path, root) {
+                        Ok(image) => ImportEvent::Image(image),
+                        Err(err) => ImportEvent::Error(format!("{}: {err:#}", path.display())),
+                    };
+                    if tx.send(event).is_err() {
+                        stopped.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                });
+            }
+        });
     }
-    let event = match load(path, root) {
-        Ok(image) => ImportEvent::Image(image),
-        Err(err) => ImportEvent::Error(format!("{}: {err:#}", path.display())),
-    };
-    tx.send(event).is_ok()
+    let _ = tx.send(ImportEvent::Finished);
 }
 
 pub fn reader(path: &Path) -> Result<ImageReader<std::io::BufReader<fs::File>>> {
@@ -109,12 +141,10 @@ pub fn reader(path: &Path) -> Result<ImageReader<std::io::BufReader<fs::File>>> 
 
 fn load(path: &Path, root: &Path) -> Result<ImportedImage> {
     let metadata = fs::metadata(path)?;
-    let reader = reader(path)?;
-    let format = reader.format().context("Formato sconosciuto")?;
     // Non appiattire animazioni/multipagina silenziosamente in modalità sostituzione.
     // Il formato originale rimane visibile e la UI spiega la conversione del primo frame.
-    let (image, _) =
-        crate::metadata::decode(path, true).context("Impossibile decodificare l'immagine")?;
+    let (image, format, _) = crate::metadata::decode_with_format(path, true)
+        .context("Impossibile decodificare l'immagine")?;
     if image.width() == 0 || image.height() == 0 {
         bail!("Immagine vuota");
     }

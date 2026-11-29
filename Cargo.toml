@@ -23,9 +23,10 @@ tempfile = "3"
 walkdir = "2"
 webp = "0.3"
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
 [profile.release]
 lto = "thin"
 strip = true
+panic = "abort"

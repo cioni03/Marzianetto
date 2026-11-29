@@ -4,15 +4,20 @@ Compress, resize and convert images with a lightweight desktop app for macOS, Wi
 
 ## Features
 
-- Add images or folders with drag and drop or the file picker. Choose whether folder import includes subfolders.
+- Add images or folders with drag and drop or the file picker, with parallel decoding and thumbnail generation. Choose whether folder import includes subfolders.
+- Fetch and select images directly from web pages or entire websites (`+ Da web`), with independent filters for minimum file size (KiB) and/or minimum resolution (width and/or height in pixels).
+- Filter the list by name or format, sort by column (name, format, original size, output size, savings), and select specific rows to process only those or remove them.
+- Process batches in parallel across CPU cores with live progress and estimated time remaining (ETA).
 - Preview images and compare original and compressed file sizes.
 - Keep each image's original format or optionally export as JPEG/JPG, PNG, WebP, AVIF, BMP, TIFF or GIF using **Converti formato**.
 - Toggle **Comprimi** and **Converti formato** independently to compress only, convert only, or do both. Controls for inactive operations are hidden; resizing is independent too.
+- Enable **Mantieni l'originale se più grande** to skip saving or replacing files when the compressed output would be larger than the original.
 - Preserve transparency automatically in formats that support it, otherwise composite on white without asking. PNG and TIFF also preserve 16-bit alpha.
 - Adjust image quality and resize by the long or short edge while keeping the aspect ratio.
 - Save copies beside the originals, in a separate folder, or replace the originals after confirmation.
 - Remove image metadata, including EXIF/GPS and color profiles. This privacy option is enabled by default.
-- Review progress, per-file results and total space saved.
+- Review progress, per-file results and total space saved, and use keyboard shortcuts (`⌘/Ctrl+A`, `⌘/Ctrl+Enter`, `Delete`/`Backspace`, `Esc`).
+- Switch UI language (**English** / **Italiano**, English fallback), configure startup update checks, and add/remove the system context menu from the **Preferences** popup.
 
 Settings are saved automatically. Image processing runs locally on your computer.
 
@@ -24,7 +29,7 @@ Install stable Rust, then run:
 cargo run --release
 ```
 
-For platform-specific builds (`.dmg`, Windows `.exe`/ZIP and Linux Flatpak), see [BUILDING.md](BUILDING.md).
+For platform-specific builds (`.dmg`, Windows `.exe`/ZIP and Linux AppImage), see [BUILDING.md](BUILDING.md).
 
 ## Notes
 

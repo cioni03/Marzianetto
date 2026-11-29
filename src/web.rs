@@ -69,6 +69,8 @@ pub struct ScanOptions {
     pub crawl_site: bool,
     pub max_pages: u32,
     pub min_kb: u64,
+    pub min_width: u32,
+    pub min_height: u32,
 }
 
 /// Cartella di destinazione predefinita per i download dal web.
@@ -207,15 +209,19 @@ fn collect_from_html(
     candidates: &mut Vec<Candidate>,
     seen: &mut HashSet<String>,
 ) {
-    let document = Html::parse_document(html);
-    let img = Selector::parse("img").unwrap();
-    let source = Selector::parse("source").unwrap();
-    let anchor = Selector::parse("a[href]").unwrap();
-    let styled = Selector::parse("[style]").unwrap();
-    let style_block = Selector::parse("style").unwrap();
-    let meta = Selector::parse("meta").unwrap();
+    static IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img").unwrap());
+    static SOURCE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("source").unwrap());
+    static ANCHOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a[href]").unwrap());
+    static STYLED: LazyLock<Selector> = LazyLock::new(|| Selector::parse("[style]").unwrap());
+    static STYLE_BLOCK: LazyLock<Selector> = LazyLock::new(|| Selector::parse("style").unwrap());
+    static META: LazyLock<Selector> = LazyLock::new(|| Selector::parse("meta").unwrap());
+    static VIDEO: LazyLock<Selector> = LazyLock::new(|| Selector::parse("video[poster]").unwrap());
+    static LINK_IMG: LazyLock<Selector> =
+        LazyLock::new(|| Selector::parse(r#"link[rel="image_src"][href]"#).unwrap());
 
-    for element in document.select(&img) {
+    let document = Html::parse_document(html);
+
+    for element in document.select(&IMG) {
         for attribute in [
             "src",
             "data-src",
@@ -223,45 +229,59 @@ fn collect_from_html(
             "data-lazy-src",
             "data-lazy",
             "data-echo",
+            "data-src-retina",
+            "data-hi-res-src",
+            "data-full-url",
+            "data-image",
         ] {
             if let Some(value) = element.value().attr(attribute) {
                 push_candidate(candidates, seen, value, page);
             }
         }
-        for attribute in ["srcset", "data-srcset"] {
+        for attribute in ["srcset", "data-srcset", "data-lazy-srcset"] {
             if let Some(url) = element.value().attr(attribute).and_then(best_srcset) {
                 push_candidate(candidates, seen, &url, page);
             }
         }
     }
-    for element in document.select(&source) {
-        for attribute in ["srcset", "data-srcset"] {
+    for element in document.select(&SOURCE) {
+        for attribute in ["srcset", "data-srcset", "data-lazy-srcset"] {
             if let Some(url) = element.value().attr(attribute).and_then(best_srcset) {
                 push_candidate(candidates, seen, &url, page);
             }
         }
     }
-    for element in document.select(&anchor) {
+    for element in document.select(&VIDEO) {
+        if let Some(poster) = element.value().attr("poster") {
+            push_candidate(candidates, seen, poster, page);
+        }
+    }
+    for element in document.select(&LINK_IMG) {
+        if let Some(href) = element.value().attr("href") {
+            push_candidate(candidates, seen, href, page);
+        }
+    }
+    for element in document.select(&ANCHOR) {
         if let Some(href) = element.value().attr("href") {
             if looks_like_image(href) {
                 push_candidate(candidates, seen, href, page);
             }
         }
     }
-    for element in document.select(&styled) {
+    for element in document.select(&STYLED) {
         if let Some(style) = element.value().attr("style") {
             for url in css_urls(style) {
                 push_candidate(candidates, seen, &url, page);
             }
         }
     }
-    for element in document.select(&style_block) {
+    for element in document.select(&STYLE_BLOCK) {
         let css = element.text().collect::<String>();
         for url in css_urls(&css) {
             push_candidate(candidates, seen, &url, page);
         }
     }
-    for element in document.select(&meta) {
+    for element in document.select(&META) {
         let value = element.value();
         let name = value
             .attr("property")
@@ -280,14 +300,44 @@ fn collect_from_html(
 
 /// Sceglie sempre il candidato col descriptor più alto: prima la larghezza
 /// in pixel ("foto.jpg 1920w"), poi la densità ("foto.jpg 2x").
+/// Supporta anche URL con virgole interne (es. trasformazioni Cloudinary/Imgix).
 pub fn best_srcset(srcset: &str) -> Option<String> {
     let mut best: Option<(f64, bool, &str)> = None;
-    for candidate in srcset.split(',') {
-        let mut parts = candidate.split_whitespace();
-        let Some(url) = parts.next() else {
-            continue;
+    let mut rest = srcset;
+    while !rest.is_empty() {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            break;
+        }
+        // L'URL termina al primo spazio bianco (o a una virgola finale se non ha descriptor).
+        let url_end = rest
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let raw_url = &rest[..url_end];
+        let (url, has_trailing_comma) = match raw_url.strip_suffix(',') {
+            Some(trimmed) => (trimmed, true),
+            None => (raw_url, false),
         };
-        let descriptor = parts.next().unwrap_or("1x");
+        rest = &rest[url_end..];
+        let descriptor = if has_trailing_comma {
+            "1x"
+        } else {
+            let desc_end = rest.find(',').unwrap_or(rest.len());
+            let desc = rest[..desc_end].trim();
+            rest = if desc_end < rest.len() {
+                &rest[desc_end + 1..]
+            } else {
+                ""
+            };
+            if desc.is_empty() {
+                "1x"
+            } else {
+                desc.split_whitespace().next().unwrap_or("1x")
+            }
+        };
+        if url.is_empty() {
+            continue;
+        }
         let (value, is_width) = if let Some(width) = descriptor.strip_suffix('w') {
             match width.parse::<f64>() {
                 Ok(value) => (value, true),
@@ -503,7 +553,7 @@ type Fingerprint = (u32, u32, u64, String);
 fn probe_candidate(
     agent: &ureq::Agent,
     candidate: &Candidate,
-    min_kb: u64,
+    options: &ScanOptions,
     fingerprints: &Mutex<HashSet<Fingerprint>>,
 ) -> Result<Option<WebImage>> {
     let mut partial = fetch_partial(agent, &candidate.primary, &candidate.page)?;
@@ -518,19 +568,26 @@ fn probe_candidate(
         }
         used = fallback.clone();
     }
-    let Some(content_type) = &partial.content_type else {
-        return Ok(None);
-    };
-    if !content_type.starts_with("image/") || content_type.contains("svg") {
-        return Ok(None);
+    if let Some(content_type) = &partial.content_type {
+        let allowed = content_type.starts_with("image/")
+            || content_type.starts_with("application/octet-stream")
+            || content_type.starts_with("binary/octet-stream");
+        if !allowed || content_type.contains("svg") {
+            return Ok(None);
+        }
     }
-    let Some(total) = partial.total else {
-        return Ok(None);
-    };
     let Some((format, dimensions)) = image_header(&partial.bytes) else {
         return Ok(None);
     };
-    if total < min_kb.saturating_mul(1024) {
+    // Su risposte 200 chunked senza Content-Length, usa i byte già letti come limite inferiore.
+    let total = partial.total.unwrap_or(partial.bytes.len() as u64);
+    if options.min_kb > 0 && total < options.min_kb.saturating_mul(1024) {
+        return Ok(None);
+    }
+    if options.min_width > 0 && dimensions[0] < options.min_width {
+        return Ok(None);
+    }
+    if options.min_height > 0 && dimensions[1] < options.min_height {
         return Ok(None);
     }
     {
@@ -627,10 +684,9 @@ pub fn download(
     }
     let agent = Arc::new(agent());
     let dir = dir.to_path_buf();
-    let taken = Arc::new(Mutex::new(existing_names(&dir)));
     let worker_tx = tx.clone();
     pool(images, cancel, move |image| {
-        match download_one(&agent, &image, &dir, &taken) {
+        match download_one(&agent, &image, &dir) {
             Ok(path) => {
                 let _ = worker_tx.send(DownloadEvent::Saved(path));
             }
@@ -644,12 +700,7 @@ pub fn download(
     });
 }
 
-fn download_one(
-    agent: &ureq::Agent,
-    image: &WebImage,
-    dir: &Path,
-    taken: &Mutex<HashSet<String>>,
-) -> Result<PathBuf> {
+fn download_one(agent: &ureq::Agent, image: &WebImage, dir: &Path) -> Result<PathBuf> {
     // Prova prima l'URL "upgradato" e, su 4xx/5xx, ricade sull'altro.
     let mut response = request(agent, &image.url, ACCEPT_IMAGE, Some(&image.page), None)?;
     if response.status().as_u16() >= 400 {
@@ -662,12 +713,6 @@ fn download_one(
     }
     let content_type = header(&response, "content-type");
     let (stem, extension) = file_parts(&image.url, &image.format, content_type.as_deref());
-    // Il nome viene riservato prima del download: i worker paralleli non
-    // possono scegliere lo stesso file.
-    let _file_name = {
-        let mut names = taken.lock().unwrap();
-        unique_file_name(&stem, &extension, &mut names)
-    };
     let mut temp = tempfile::NamedTempFile::new_in(dir)
         .with_context(|| format!("Cartella {} non scrivibile", dir.display()))?;
     std::io::copy(&mut response.body_mut().as_reader(), temp.as_file_mut())
@@ -702,6 +747,7 @@ fn persist_with_numbering(
 }
 
 /// Nome file unico nella sessione di download: "foto.jpg", "foto (2).jpg", …
+#[cfg(test)]
 fn unique_file_name(stem: &str, extension: &str, taken: &mut HashSet<String>) -> String {
     let base = format!("{stem}.{extension}");
     if taken.insert(base.clone()) {
@@ -777,17 +823,6 @@ fn url_hash(url: &Url) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url.as_str().hash(&mut hasher);
     hasher.finish()
-}
-
-fn existing_names(dir: &Path) -> HashSet<String> {
-    fs::read_dir(dir)
-        .map(|entries| {
-            entries
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -880,8 +915,8 @@ impl Robots {
                         crawl_delay = value
                             .parse::<f64>()
                             .ok()
-                            .filter(|seconds| *seconds >= 0.0)
-                            .map(Duration::from_secs_f64);
+                            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                            .map(|seconds| Duration::from_secs_f64(seconds.min(60.0)));
                     }
                 }
                 _ => {}
@@ -955,10 +990,10 @@ fn same_origin(one: &Url, other: &Url) -> bool {
 /// Collegamenti <a href> dello stesso host, senza frammenti, verso pagine
 /// plausibili (non file immagine né scaricabili).
 fn page_links(html: &str, page: &Url) -> Vec<Url> {
+    static ANCHOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a[href]").unwrap());
     let document = Html::parse_document(html);
-    let anchor = Selector::parse("a[href]").unwrap();
     let mut links = Vec::new();
-    for element in document.select(&anchor) {
+    for element in document.select(&ANCHOR) {
         let Some(href) = element.value().attr("href") else {
             continue;
         };
@@ -1066,6 +1101,14 @@ fn crawl(
                     guard = shared.1.wait(guard).unwrap();
                 }
             };
+            if !robots.allowed(&url) {
+                let mut guard = shared.0.lock().unwrap();
+                guard.started = guard.started.saturating_sub(1);
+                guard.inflight -= 1;
+                drop(guard);
+                shared.1.notify_all();
+                continue;
+            }
             if let Some(delay) = robots.crawl_delay {
                 // Il lock trattenuto durante l'attesa distanzia tutte le
                 // richieste del sito, come chiede Crawl-delay.
@@ -1077,11 +1120,6 @@ fn crawl(
                     }
                 }
                 *last = Some(Instant::now());
-            }
-            if !robots.allowed(&url) {
-                shared.0.lock().unwrap().inflight -= 1;
-                shared.1.notify_all();
-                continue;
             }
             if let Ok(html) = fetch_page(&agent, &url) {
                 for link in page_links(&html, &url) {
@@ -1154,10 +1192,10 @@ pub fn scan(
 
     let agent = Arc::new(agent);
     let fingerprints = Arc::new(Mutex::new(HashSet::<Fingerprint>::new()));
-    let min_kb = options.min_kb;
+    let options = options.clone();
     let worker_tx = tx.clone();
     pool(candidates, cancel, move |candidate| {
-        match probe_candidate(&agent, &candidate, min_kb, &fingerprints) {
+        match probe_candidate(&agent, &candidate, &options, &fingerprints) {
             Ok(Some(image)) => {
                 let _ = worker_tx.send(ScanEvent::Image(Box::new(image)));
             }
@@ -1208,6 +1246,14 @@ mod tests {
         );
         assert_eq!(best_srcset("solo.jpg").as_deref(), Some("solo.jpg"));
         assert_eq!(best_srcset(" , ,"), None);
+        // URL CDN con virgole interne (es. Cloudinary).
+        assert_eq!(
+            best_srcset(
+                "https://res.cloudinary.com/demo/w_800,f_auto/foto.jpg 800w, https://res.cloudinary.com/demo/w_1920,f_auto/foto.jpg 1920w"
+            )
+            .as_deref(),
+            Some("https://res.cloudinary.com/demo/w_1920,f_auto/foto.jpg")
+        );
     }
 
     #[test]
@@ -1556,6 +1602,8 @@ mod tests {
                 crawl_site: false,
                 max_pages: 1,
                 min_kb: 0,
+                min_width: 0,
+                min_height: 0,
             },
         );
         assert!(errors.is_empty(), "errori: {errors:?}");
@@ -1618,9 +1666,50 @@ mod tests {
                 crawl_site: false,
                 max_pages: 1,
                 min_kb: 50,
+                min_width: 0,
+                min_height: 0,
             },
         );
         assert!(images.is_empty());
+
+        // Filtro solo larghezza minima (senza limite di peso).
+        let (images, _) = run_scan(
+            &start,
+            &ScanOptions {
+                crawl_site: false,
+                max_pages: 1,
+                min_kb: 0,
+                min_width: 100,
+                min_height: 0,
+            },
+        );
+        assert!(images.is_empty());
+
+        // Filtro solo altezza minima (senza limite di peso).
+        let (images, _) = run_scan(
+            &start,
+            &ScanOptions {
+                crawl_site: false,
+                max_pages: 1,
+                min_kb: 0,
+                min_width: 0,
+                min_height: 100,
+            },
+        );
+        assert!(images.is_empty());
+
+        // Filtro larghezza + altezza soddisfatte (64×64).
+        let (images, _) = run_scan(
+            &start,
+            &ScanOptions {
+                crawl_site: false,
+                max_pages: 1,
+                min_kb: 0,
+                min_width: 64,
+                min_height: 64,
+            },
+        );
+        assert_eq!(images.len(), 1);
         shutdown(&server);
     }
 
@@ -1645,6 +1734,8 @@ mod tests {
                 crawl_site: false,
                 max_pages: 1,
                 min_kb: 0,
+                min_width: 0,
+                min_height: 0,
             },
         );
         assert_eq!(images.len(), 2);
@@ -1712,6 +1803,8 @@ mod tests {
                 crawl_site: true,
                 max_pages: 10,
                 min_kb: 0,
+                min_width: 0,
+                min_height: 0,
             },
         );
         // Le immagini arrivano da entrambe le pagine visitate.

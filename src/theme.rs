@@ -41,9 +41,11 @@ pub fn apply(ctx: &egui::Context) {
         widget.bg_stroke = Stroke::new(1.0_f32, BORDER);
     }
     style.visuals.widgets.inactive.bg_fill = SURFACE;
+    style.visuals.widgets.inactive.weak_bg_fill = SURFACE;
     style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 61, 78);
     style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BLUE);
     style.visuals.widgets.active.bg_fill = Color32::from_rgb(37, 79, 79);
+    style.visuals.text_cursor.stroke = Stroke::new(2.0_f32, ACCENT);
     style
         .text_styles
         .insert(egui::TextStyle::Heading, egui::FontId::proportional(23.0));
@@ -93,17 +95,72 @@ pub fn card(ui: &mut egui::Ui, number: &str, title: &str, body: impl FnOnce(&mut
         .fill(SURFACE)
         .stroke(Stroke::new(1.0_f32, BORDER))
         .corner_radius(10)
-        .inner_margin(12)
+        .inner_margin(10)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(number).small().strong().color(ACCENT));
                 ui.label(RichText::new(title).strong());
             });
-            ui.add_space(GAP);
+            ui.add_space(6.0);
             body(ui);
         });
-    ui.add_space(GAP);
+    ui.add_space(6.0);
+}
+
+/// Card compatta con checkbox integrata nella riga del titolo: quando è
+/// disattivata si «spegne» visivamente (sfondo, bordo e testi attenuati).
+pub fn toggle_card(
+    ui: &mut egui::Ui,
+    number: &str,
+    title: &str,
+    enabled: &mut bool,
+    has_body: bool,
+    body: impl FnOnce(&mut egui::Ui),
+) {
+    let active = *enabled;
+    let fill = if active {
+        SURFACE
+    } else {
+        Color32::from_rgb(15, 24, 52)
+    };
+    let stroke = if active {
+        Stroke::new(1.0_f32, BORDER)
+    } else {
+        Stroke::new(1.0_f32, BORDER.gamma_multiply(0.45))
+    };
+    let num_color = if active {
+        ACCENT
+    } else {
+        MUTED.gamma_multiply(0.6)
+    };
+    let title_color = if active { TEXT } else { MUTED };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(10)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.add(egui::Checkbox::without_text(enabled));
+                ui.label(RichText::new(number).small().strong().color(num_color));
+                if ui
+                    .add(
+                        egui::Label::new(RichText::new(title).strong().color(title_color))
+                            .sense(egui::Sense::click()),
+                    )
+                    .clicked()
+                {
+                    *enabled = !*enabled;
+                }
+            });
+            if has_body {
+                ui.add_space(6.0);
+                ui.add_enabled_ui(*enabled, body);
+            }
+        });
+    ui.add_space(6.0);
 }
 
 /// Bottone principale, largo 230 px: la stessa misura del bottone
@@ -113,6 +170,28 @@ pub fn primary(text: &str) -> egui::Button<'_> {
         .fill(ACCENT)
         .stroke(Stroke::NONE)
         .min_size(Vec2::new(230.0, 40.0))
+}
+
+/// Campo di testo a riga singola con testo centrato verticalmente e padding uniforme.
+pub fn text_input(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .vertical_align(egui::Align::Center)
+        .margin(egui::Margin::symmetric(10, 7))
+        .min_size(Vec2::new(0.0, 34.0))
+}
+
+/// Campo numerico (DragValue) con altezza e spaziatura coerenti con i campi di testo.
+pub fn number_input<'a, Num: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &'a mut Num,
+    width: f32,
+    build: impl FnOnce(egui::DragValue<'a>) -> egui::DragValue<'a>,
+) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = Vec2::new(10.0, 7.0);
+        ui.add_sized([width, 34.0], build(egui::DragValue::new(value)))
+    })
+    .inner
 }
 
 /// Logo vettoriale, senza font di icone o asset esterni.

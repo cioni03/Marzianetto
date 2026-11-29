@@ -7,12 +7,15 @@ if [[ "$(uname -s)" != Darwin ]]; then
     echo "Esegui questo script su macOS, con Xcode Command Line Tools installati." >&2
     exit 1
 fi
-TARGET="${1:-$(rustc -vV | sed -n 's/^host: //p')}"
-case "$TARGET" in
-    aarch64-apple-darwin|x86_64-apple-darwin) ;;
-    *) echo "Target supportati: aarch64-apple-darwin o x86_64-apple-darwin" >&2; exit 1 ;;
-esac
-rustup target add "$TARGET"
+HOST_TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+TARGET="${1:-aarch64-apple-darwin}"
+if [[ "$TARGET" != "aarch64-apple-darwin" ]]; then
+    echo "Target supportato: aarch64-apple-darwin (Apple Silicon)" >&2
+    exit 1
+fi
+if [[ "$TARGET" != "$HOST_TARGET" ]]; then
+    rustup target add "$TARGET"
+fi
 cargo build --locked --release --target "$TARGET"
 
 OUT="$ROOT/dist/macos/$TARGET"

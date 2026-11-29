@@ -17,6 +17,10 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -68,53 +72,61 @@ jobs:
 
   macos:
     needs: validate
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-arm64
       - name: Applica la versione alla build
         run: python3 scripts/set-release-version.py
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Crea DMG e ZIP di aggiornamento
-        run: bash scripts/package-macos.sh
-        env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+      - name: Crea DMG e ZIP di aggiornamento (Apple Silicon)
+        run: bash scripts/package-macos.sh aarch64-apple-darwin
       - uses: actions/upload-artifact@v4
         with:
           name: marzianetto-macos
           path: |
-            dist/macos/*/*.dmg
-            dist/macos/*/*.app.zip
+            dist/macos/aarch64-apple-darwin/*.dmg
+            dist/macos/aarch64-apple-darwin/*.app.zip
           if-no-files-found: error
-          retention-days: 30
+          compression-level: 0
+          retention-days: 7
 
   windows:
     needs: validate
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x64
       - name: Applica la versione alla build
         run: python scripts/set-release-version.py
         env:
           RELEASE_VERSION: ${{ needs.validate.outputs.version }}
-      - uses: dtolnay/rust-toolchain@stable
       - name: Crea ZIP ed eseguibile
         run: ./scripts/package-windows.ps1
-        env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: marzianetto-windows
           path: dist/windows/*/*.zip
           if-no-files-found: error
-          retention-days: 30
+          compression-level: 0
+          retention-days: 7
 
   linux:
     needs: validate
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x64
       - name: Applica la versione alla build
         run: python3 scripts/set-release-version.py
         env:
@@ -122,18 +134,16 @@ jobs:
       - name: Installa librerie Linux
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config curl file patchelf desktop-file-utils libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev
-      - uses: dtolnay/rust-toolchain@stable
+          sudo apt-get install -y --no-install-recommends pkg-config patchelf desktop-file-utils libx11-dev libxrandr-dev libxi-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libwayland-dev libxkbcommon-dev
       - name: Crea AppImage
         run: bash scripts/package-linux.sh
-        env:
-          GITHUB_RUN_NUMBER: ${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: marzianetto-linux
           path: dist/linux/*.AppImage
           if-no-files-found: error
-          retention-days: 30
+          compression-level: 0
+          retention-days: 7
 
   release:
     needs: [validate, macos, windows, linux]

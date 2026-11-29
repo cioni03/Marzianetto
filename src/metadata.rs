@@ -1,7 +1,7 @@
 //! La ricodifica parte solo dai pixel. I metadati vengono reinseriti soltanto
 //! quando richiesto: nessuna copia opaca del contenitore originale.
-use anyhow::Result;
-use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageEncoder};
+use anyhow::{Context, Result};
+use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageEncoder, ImageFormat};
 use std::path::Path;
 
 #[derive(Default)]
@@ -12,7 +12,17 @@ pub struct Metadata {
 }
 
 pub fn decode(path: &Path, strip: bool) -> Result<(DynamicImage, Metadata)> {
-    let mut decoder = crate::importer::reader(path)?.into_decoder()?;
+    let (image, _, metadata) = decode_with_format(path, strip)?;
+    Ok((image, metadata))
+}
+
+pub fn decode_with_format(
+    path: &Path,
+    strip: bool,
+) -> Result<(DynamicImage, ImageFormat, Metadata)> {
+    let reader = crate::importer::reader(path)?;
+    let format = reader.format().context("Formato sconosciuto")?;
+    let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut metadata = Metadata::default();
     if !strip {
@@ -30,7 +40,7 @@ pub fn decode(path: &Path, strip: bool) -> Result<(DynamicImage, Metadata)> {
     }
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Ok((image, metadata))
+    Ok((image, format, metadata))
 }
 
 pub fn apply(encoder: &mut impl ImageEncoder, metadata: &mut Metadata) {

@@ -6,8 +6,11 @@ $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 Push-Location $Root
 try {
-    & rustup target add $Target
-    if ($LASTEXITCODE -ne 0) { throw 'Installazione target Rust fallita.' }
+    $Installed = & rustup target list --installed
+    if ($Installed -notcontains $Target) {
+        & rustup target add $Target
+        if ($LASTEXITCODE -ne 0) { throw 'Installazione target Rust fallita.' }
+    }
     & cargo build --locked --release --target $Target
     if ($LASTEXITCODE -ne 0) { throw 'Build fallita. Verifica Visual Studio C++ Build Tools e Windows SDK.' }
     $Out = Join-Path $Root "dist/windows/$Target"

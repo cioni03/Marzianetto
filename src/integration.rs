@@ -21,9 +21,7 @@ fn launcher_path() -> std::io::Result<PathBuf> {
 }
 
 pub fn description() -> &'static str {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        "Flatpak: il menu va installato dall'host Linux con scripts/install-flatpak-context-menu.py. L'app nella sandbox non può registrare correttamente un eseguibile /app nel menu dell'host."
-    } else if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
         "Finder: clic destro → Azioni rapide / Servizi → Invia a marzianetto. Se necessario abilita l'azione in Impostazioni di Sistema → Tastiera → Abbreviazioni → Servizi."
     } else if cfg!(target_os = "windows") {
         "Explorer: clic destro su immagini o cartelle → Invia a marzianetto. Su Windows 11 la voce è nel menu Mostra altre opzioni."
@@ -71,9 +69,6 @@ pub fn reveal_in_folder(path: &Path) {
 }
 
 pub fn install() -> Result<String> {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        bail!("{}", description());
-    }
     let executable = launcher_path()?;
     #[cfg(target_os = "windows")]
     windows::install(&executable)?;
@@ -101,9 +96,6 @@ pub fn install() -> Result<String> {
 }
 
 pub fn uninstall() -> Result<String> {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        bail!("Rimuovi il menu dall'host con scripts/install-flatpak-context-menu.py --remove.");
-    }
     #[cfg(target_os = "windows")]
     windows::uninstall()?;
     #[cfg(not(target_os = "windows"))]
@@ -131,9 +123,6 @@ pub fn uninstall() -> Result<String> {
 }
 
 pub fn installed() -> bool {
-    if std::env::var_os("FLATPAK_ID").is_some() {
-        return false;
-    }
     #[cfg(target_os = "windows")]
     {
         windows::installed()

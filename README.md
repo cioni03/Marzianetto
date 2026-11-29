@@ -29,16 +29,19 @@
 
 ## What it does
 
-- Add images or folders by browsing or dragging and dropping them into the app.
-- Compress images in their original format, or optionally convert to JPEG/JPG, PNG, WebP, AVIF, BMP, TIFF, or GIF.
+- Add images or folders by browsing or dragging and dropping them into the app, with fast multi-threaded decoding and thumbnail generation.
+- Import images directly from any web page or website (`+ Da web`) with preview grid selection and independent filters for minimum file size (KiB) and/or minimum resolution (width and/or height in px).
+- Compress images in their original format, or optionally convert to JPEG/JPG, PNG, WebP, AVIF, BMP, TIFF, or GIF using multi-threaded batch processing with live progress and ETA.
 - Use independent **Comprimi** and **Converti formato** checkboxes: compress only, convert only, or both. Inactive quality, format, and resize controls are hidden.
+- Enable **Mantieni l'originale se più grande** to automatically skip saving or replacing files whose compressed output is larger than the original.
 - Handle transparency automatically. In the settings, enable **Converti formato** to choose another format; leave it off to keep each image's original format.
-- Choose the output quality and resize images while keeping their proportions.
+- Choose the output quality and resize images by long or short edge while keeping their proportions.
 - Save compressed images in another folder, next to the originals, or replace the originals.
-- Preview images and compare file sizes before and after compression.
-- See the results and any errors when the work is complete.
+- Filter the image list by name or format, sort by any column (name, format, original size, output size, savings), and select specific images to process or remove.
+- Use keyboard shortcuts: `⌘/Ctrl+A` to select all, `⌘/Ctrl+Enter` to start processing, `Delete`/`Backspace` to remove selected rows, and `Esc` to close dialogs or clear selection.
+- Preview images and compare file sizes before and after compression, and see total savings and any errors when complete.
 - Remove image metadata, such as location and camera details, for extra privacy.
-- Open images from your file manager using the system context menu.
+- Manage UI language (**English** / **Italiano**, with English fallback), startup update checks, and system context menu installation/removal from the **Preferences** popup.
 
 The app supports JPEG, PNG, WebP, BMP, GIF, and TIFF as input. Animated GIFs and multi-page TIFFs use their first frame or page.
 

@@ -4,6 +4,7 @@
 //! alla pipeline di importazione esistente.
 
 use crate::{
+    i18n,
     model::format_bytes,
     settings::Settings,
     theme,
@@ -57,6 +58,7 @@ pub struct WebImport {
     download_total: usize,
     downloaded_count: usize,
     downloaded: Vec<PathBuf>,
+    download_target: Option<PathBuf>,
     /// Origine del rettangolo di selezione durante il trascinamento.
     drag_origin: Option<Pos2>,
     drag_remove: bool,
@@ -79,6 +81,7 @@ impl Default for WebImport {
             download_total: 0,
             downloaded_count: 0,
             downloaded: Vec::new(),
+            download_target: None,
             drag_origin: None,
             drag_remove: false,
             folder_rx: None,
@@ -90,6 +93,11 @@ impl WebImport {
     /// Un'operazione web è in corso: la finestra principale resta bloccata.
     pub fn active(&self) -> bool {
         self.scan_rx.is_some() || self.download_rx.is_some()
+    }
+
+    /// Ci sono anteprime già decodificate in attesa di caricamento sulla GPU.
+    pub fn has_pending_previews(&self) -> bool {
+        self.items.iter().any(|item| item.pending.is_some())
     }
 
     /// Scarica gli eventi dei worker. Restituisce i percorsi dei file
@@ -135,16 +143,18 @@ impl WebImport {
                     let paths = std::mem::take(&mut self.downloaded);
                     self.download_total = 0;
                     self.downloaded_count = 0;
+                    self.download_target = None;
                     self.open = false;
                     return Some(paths);
                 }
                 Some(Err(mpsc::TryRecvError::Empty)) | None => break,
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.download_rx = None;
-                    self.push_error("Download interrotta inaspettatamente.".into());
+                    self.push_error("Download interrotto inaspettatamente.".into());
                     let paths = std::mem::take(&mut self.downloaded);
                     self.download_total = 0;
                     self.downloaded_count = 0;
+                    self.download_target = None;
                     self.open = false;
                     return Some(paths);
                 }
@@ -232,6 +242,8 @@ impl WebImport {
             crawl_site: self.crawl_site,
             max_pages: settings.web_max_pages,
             min_kb: settings.web_min_kb,
+            min_width: settings.web_min_width,
+            min_height: settings.web_min_height,
         };
         let cancel = Arc::clone(&self.cancel_scan);
         std::thread::spawn(move || web::scan(&start, &options, &cancel, tx));
@@ -251,6 +263,7 @@ impl WebImport {
         self.download_total = selected.len();
         self.downloaded_count = 0;
         self.downloaded.clear();
+        self.download_target = Some(dir.clone());
         self.cancel_download = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(64);
         self.download_rx = Some(rx);
@@ -273,53 +286,56 @@ impl WebImport {
         if !self.open {
             return;
         }
+        let t = i18n::get(settings.language);
         let downloading = self.download_rx.is_some();
         egui::Modal::new(egui::Id::new("web_import")).show(ctx, |ui| {
             ui.set_min_width(780.0);
             ui.heading(if downloading {
-                "Download in corso"
+                t.web_downloading_title
             } else {
-                "Recupera da pagina web"
+                t.web_title
             });
             ui.label(
-                egui::RichText::new(
-                    "Analizza una pagina (o un intero sito), scegli le foto e importale.",
-                )
-                .small()
-                .color(theme::MUTED),
+                egui::RichText::new(t.web_subtitle)
+                    .small()
+                    .color(theme::MUTED),
             );
             ui.add_space(theme::GAP);
             if downloading {
-                self.download_body(ui);
+                self.download_body(ui, t);
             } else {
-                self.search_body(ui, settings);
+                self.search_body(ui, settings, t);
             }
         });
     }
 
-    fn search_body(&mut self, ui: &mut egui::Ui, settings: &mut Settings) {
+    fn search_body(&mut self, ui: &mut egui::Ui, settings: &mut Settings, t: &i18n::Strings) {
         ui.horizontal(|ui| {
-            ui.label("Pagina");
-            let mut field = egui::TextEdit::singleline(&mut self.url)
+            ui.label(t.web_page_label);
+            let mut field = theme::text_input(&mut self.url)
                 .hint_text("https://esempio.it/galleria")
-                .desired_width(ui.available_width() - 130.0);
+                .desired_width((ui.available_width() - 126.0).max(160.0));
             if self.scan_rx.is_some() {
                 field = field.interactive(false);
             }
-            ui.add(field);
+            let response = ui.add(field);
             let scanning = self.scan_rx.is_some();
-            if ui
-                .add_enabled(
-                    !scanning,
-                    egui::Button::new("Analizza").min_size(Vec2::new(110.0, 34.0)),
-                )
-                .clicked()
+            let submitted = !scanning
+                && response.lost_focus()
+                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if submitted
+                || ui
+                    .add_enabled(
+                        !scanning,
+                        egui::Button::new(t.web_analyze).min_size(Vec2::new(110.0, 34.0)),
+                    )
+                    .clicked()
             {
                 self.start_scan(settings);
             }
         });
         ui.horizontal(|ui| {
-            for (mode, label) in [(false, "Solo questa pagina"), (true, "Intero sito")] {
+            for (mode, label) in [(false, t.web_this_page), (true, t.web_whole_site)] {
                 if ui
                     .add(egui::Button::new(label).selected(self.crawl_site == mode))
                     .clicked()
@@ -328,42 +344,53 @@ impl WebImport {
                 }
             }
             if self.crawl_site {
-                ui.label("Pagine max");
-                ui.add(
-                    egui::DragValue::new(&mut settings.web_max_pages)
-                        .range(1..=100)
-                        .speed(1),
-                );
+                ui.add_space(4.0);
+                ui.label(t.web_max_pages);
+                theme::number_input(ui, &mut settings.web_max_pages, 68.0, |v| {
+                    v.range(1..=100).speed(1)
+                });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::DragValue::new(&mut settings.web_min_kb)
-                        .range(0..=100_000)
-                        .speed(1)
-                        .suffix(" KiB"),
-                );
-                ui.label("Salta immagini sotto");
+                if self.folder_rx.is_some() {
+                    ui.spinner();
+                } else if ui.button(t.web_browse).clicked() {
+                    self.choose_folder();
+                }
+                let dir = download_dir(settings);
+                ui.monospace(
+                    egui::RichText::new(
+                        dir.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| dir.display().to_string()),
+                    )
+                    .small()
+                    .color(theme::BLUE),
+                )
+                .on_hover_text(dir.display().to_string());
+                ui.label(t.web_save_in);
             });
         });
         ui.horizontal(|ui| {
-            ui.label("Salva in");
-            let dir = download_dir(settings);
-            ui.monospace(
-                egui::RichText::new(
-                    dir.file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| dir.display().to_string()),
-                )
-                .small()
-                .color(theme::BLUE),
-            )
-            .on_hover_text(dir.display().to_string());
-            if self.folder_rx.is_some() {
-                ui.spinner();
-            } else if ui.button("Sfoglia…").clicked() {
-                self.choose_folder();
-            }
+            ui.label(t.web_min_weight);
+            theme::number_input(ui, &mut settings.web_min_kb, 94.0, |v| {
+                v.range(0..=100_000).speed(10).suffix(" KiB")
+            });
+            ui.add_space(8.0);
+            ui.label(t.web_min_width);
+            theme::number_input(ui, &mut settings.web_min_width, 94.0, |v| {
+                v.range(0..=50_000).speed(20).suffix(" px")
+            });
+            ui.add_space(8.0);
+            ui.label(t.web_min_height);
+            theme::number_input(ui, &mut settings.web_min_height, 94.0, |v| {
+                v.range(0..=50_000).speed(20).suffix(" px")
+            });
         });
+        ui.label(
+            egui::RichText::new(t.web_filter_zero_hint)
+                .small()
+                .color(theme::MUTED),
+        );
         ui.add_space(theme::GAP);
 
         if self.scan_rx.is_some() {
@@ -392,12 +419,12 @@ impl WebImport {
         if !self.items.is_empty() {
             ui.add_space(theme::GAP);
             ui.horizontal(|ui| {
-                if ui.button("Seleziona tutte").clicked() {
+                if ui.button(t.select_all).clicked() {
                     for item in &mut self.items {
                         item.selected = true;
                     }
                 }
-                if ui.button("Deseleziona tutte").clicked() {
+                if ui.button(t.deselect).clicked() {
                     for item in &mut self.items {
                         item.selected = false;
                     }
@@ -406,9 +433,10 @@ impl WebImport {
                     self.items.iter().filter(|item| item.selected).collect();
                 ui.label(
                     egui::RichText::new(format!(
-                        "{} di {} selezionate · {}",
+                        "{} / {} {} · {}",
                         selected.len(),
                         self.items.len(),
+                        t.selected_suffix,
                         format_bytes(selected.iter().map(|item| item.image.bytes).sum())
                     ))
                     .small()
@@ -416,11 +444,9 @@ impl WebImport {
                 );
             });
             ui.label(
-                egui::RichText::new(
-                    "Trascina sulle miniature per selezionare (con Alt per deselezionare).",
-                )
-                .small()
-                .color(theme::MUTED),
+                egui::RichText::new(t.web_drag_hint)
+                    .small()
+                    .color(theme::MUTED),
             );
             self.grid(ui);
         }
@@ -428,16 +454,12 @@ impl WebImport {
         ui.add_space(theme::GAP);
         ui.horizontal(|ui| {
             let selected = self.items.iter().filter(|item| item.selected).count();
-            let label = if selected == 1 {
-                "Importa 1 immagine".to_string()
-            } else {
-                format!("Importa {selected} immagini")
-            };
+            let label = format!("{} ({selected})", t.choose_images);
             let ready = selected > 0 && self.scan_rx.is_none();
             if ui.add_enabled(ready, theme::primary(&label)).clicked() {
                 self.start_download(settings);
             }
-            if ui.button("Chiudi").clicked() {
+            if ui.button(t.close).clicked() {
                 // Chiudere durante l'analisi la interrompe, altrimenti la
                 // finestra principale resterebbe bloccata senza motivo.
                 if self.scan_rx.is_some() {
@@ -580,41 +602,33 @@ impl WebImport {
         }
     }
 
-    fn download_body(&mut self, ui: &mut egui::Ui) {
+    fn download_body(&mut self, ui: &mut egui::Ui, t: &i18n::Strings) {
         ui.add_space(theme::GAP);
         let progress = self.downloaded_count as f32 / self.download_total.max(1) as f32;
         ui.add(
             egui::ProgressBar::new(progress)
                 .fill(theme::ACCENT)
                 .text(format!(
-                    "{} / {} file",
-                    self.downloaded_count, self.download_total
+                    "{} / {} {}",
+                    self.downloaded_count, self.download_total, t.files_word
                 ))
                 .desired_width(ui.available_width()),
         );
         if let Some(last) = self.errors.last() {
-            ui.colored_label(
-                theme::DANGER,
-                egui::RichText::new(format!("Ultimo problema: {last}")).small(),
+            ui.colored_label(theme::DANGER, egui::RichText::new(last).small());
+        }
+        if let Some(dir) = self.download_target.as_deref() {
+            ui.label(
+                egui::RichText::new(format!("{}: {}", t.web_save_in, dir.display()))
+                    .small()
+                    .color(theme::MUTED),
             );
         }
-        ui.label(
-            egui::RichText::new(format!(
-                "I file vengono salvati in {} e poi importati nella lista.",
-                self.downloaded
-                    .last()
-                    .and_then(|path| path.parent())
-                    .map(|dir| dir.display().to_string())
-                    .unwrap_or_default()
-            ))
-            .small()
-            .color(theme::MUTED),
-        );
         ui.add_space(theme::GAP);
         if ui
             .add_enabled(
                 !self.cancel_download.load(Ordering::Relaxed),
-                egui::Button::new("Annulla e importa i completati"),
+                egui::Button::new(t.web_cancel_import),
             )
             .clicked()
         {

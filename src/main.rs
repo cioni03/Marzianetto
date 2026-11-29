@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod compressor;
+mod i18n;
 mod importer;
 mod integration;
 mod metadata;

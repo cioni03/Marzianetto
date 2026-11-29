@@ -1,9 +1,10 @@
 use crate::{
     compressor::{self, CompressionEvent},
+    i18n,
     importer::{self, ImportEvent},
     integration,
     model::{format_bytes, format_savings, savings_percent, CompressionResult, Source},
-    settings::{Destination, OutputFormat, ResizeEdge, Settings},
+    settings::{Destination, Language, OutputFormat, ResizeEdge, Settings},
     theme,
     web_ui::WebImport,
 };
@@ -19,6 +20,21 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+const CMD_KEY: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Ctrl+"
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SortColumn {
+    Name,
+    Format,
+    InputSize,
+    OutputSize,
+    Savings,
+}
 
 enum Status {
     Ready,
@@ -52,6 +68,9 @@ pub struct CompressorApp {
     settings_error: Option<String>,
     rows: Vec<Row>,
     last_selected: Option<usize>,
+    filter: String,
+    sort_column: Option<SortColumn>,
+    sort_ascending: bool,
     import_rx: Option<Receiver<ImportEvent>>,
     work_rx: Option<Receiver<CompressionEvent>>,
     dialog_rx: Option<Receiver<Option<Vec<PathBuf>>>>,
@@ -61,11 +80,14 @@ pub struct CompressorApp {
     close_after_work: bool,
     cancel: Arc<AtomicBool>,
     completed: usize,
+    run_total: usize,
+    run_indices: HashSet<usize>,
+    work_started: Option<Instant>,
     summary: Option<Summary>,
     run_destination: Destination,
     messages: Vec<String>,
     show_messages: bool,
-    show_integration: bool,
+    show_preferences: bool,
     web: WebImport,
     integration_installed: bool,
     integration_rx: Option<Receiver<(bool, Result<String, String>)>>,
@@ -110,6 +132,9 @@ impl CompressorApp {
             save_due: None,
             rows: Vec::new(),
             last_selected: None,
+            filter: String::new(),
+            sort_column: None,
+            sort_ascending: true,
             import_rx: None,
             work_rx: None,
             dialog_rx: None,
@@ -119,11 +144,14 @@ impl CompressorApp {
             close_after_work: false,
             cancel: Arc::new(AtomicBool::new(false)),
             completed: 0,
+            run_total: 0,
+            run_indices: HashSet::new(),
+            work_started: None,
             summary: None,
             run_destination: Destination::SiblingFolder,
             messages: Vec::new(),
             show_messages: false,
-            show_integration: false,
+            show_preferences: false,
             web: WebImport::default(),
             integration_installed: integration::installed(),
             integration_rx: None,
@@ -143,6 +171,14 @@ impl CompressorApp {
             || self.dialog_rx.is_some()
             || self.integration_rx.is_some()
             || self.web.active()
+    }
+
+    fn remove_selected(&mut self) {
+        self.rows.retain(|r| !r.selected);
+        self.last_selected = None;
+        if self.rows.is_empty() {
+            self.summary = None;
+        }
     }
 
     fn message(&mut self, text: String) {
@@ -196,17 +232,99 @@ impl CompressorApp {
         std::thread::spawn(move || importer::import(paths, recursive, known, tx));
     }
 
+    fn target_indices(&self) -> Vec<usize> {
+        let selected: Vec<usize> = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(index, row)| row.selected.then_some(index))
+            .collect();
+        if selected.is_empty() {
+            (0..self.rows.len()).collect()
+        } else {
+            selected
+        }
+    }
+
+    fn sort_rows(&mut self, column: SortColumn) {
+        if self.sort_column == Some(column) {
+            self.sort_ascending = !self.sort_ascending;
+        } else {
+            self.sort_column = Some(column);
+            self.sort_ascending = matches!(column, SortColumn::Name | SortColumn::Format);
+        }
+        let ascending = self.sort_ascending;
+        self.rows.sort_by(|a, b| {
+            let ord = match column {
+                SortColumn::Name => {
+                    let na = a
+                        .source
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    let nb = b
+                        .source
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_ascii_lowercase();
+                    na.cmp(&nb)
+                }
+                SortColumn::Format => a.source.format.cmp(&b.source.format),
+                SortColumn::InputSize => a.source.bytes.cmp(&b.source.bytes),
+                SortColumn::OutputSize => {
+                    let oa = match &a.status {
+                        Status::Done(r) => Some(r.output_bytes),
+                        _ => None,
+                    };
+                    let ob = match &b.status {
+                        Status::Done(r) => Some(r.output_bytes),
+                        _ => None,
+                    };
+                    oa.cmp(&ob)
+                }
+                SortColumn::Savings => {
+                    let sa = match &a.status {
+                        Status::Done(r) => Some(r.saved_bytes()),
+                        _ => None,
+                    };
+                    let sb = match &b.status {
+                        Status::Done(r) => Some(r.saved_bytes()),
+                        _ => None,
+                    };
+                    sa.cmp(&sb)
+                }
+            };
+            if ascending {
+                ord
+            } else {
+                ord.reverse()
+            }
+        });
+        self.last_selected = None;
+    }
+
     fn start_compression(&mut self) {
         if let Err(err) = self.settings.validate() {
             self.message(err.to_string());
             self.show_messages = true;
             return;
         }
-        let sources = self.rows.iter().map(|row| row.source.clone()).collect();
-        for row in &mut self.rows {
-            row.status = Status::Ready;
+        let targets = self.target_indices();
+        let jobs: Vec<(usize, Source)> = targets
+            .iter()
+            .map(|&index| (index, self.rows[index].source.clone()))
+            .collect();
+        for &index in &targets {
+            self.rows[index].status = Status::Ready;
         }
         self.completed = 0;
+        self.run_total = jobs.len();
+        self.run_indices = targets.into_iter().collect();
+        self.work_started = Some(Instant::now());
         self.summary = None;
         self.run_destination = self.settings.destination;
         self.cancel = Arc::new(AtomicBool::new(false));
@@ -214,7 +332,7 @@ impl CompressorApp {
         let settings = self.settings.clone();
         let (tx, rx) = mpsc::channel();
         self.work_rx = Some(rx);
-        std::thread::spawn(move || compressor::run(sources, settings, tx, cancel));
+        std::thread::spawn(move || compressor::run_indexed(jobs, settings, tx, cancel));
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -314,11 +432,13 @@ impl CompressorApp {
                 }
                 Some(Ok(CompressionEvent::Finished { cancelled })) => {
                     self.work_rx = None;
+                    self.work_started = None;
                     self.finish_summary(cancelled);
                     break;
                 }
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.work_rx = None;
+                    self.work_started = None;
                     self.message("Elaborazione interrotta inaspettatamente.".into());
                     self.finish_summary(true);
                     break;
@@ -337,7 +457,7 @@ impl CompressorApp {
                 .err()
                 .map(|err| format!("Salvataggio impostazioni: {err:#}"));
         }
-        if self.busy() || self.save_due.is_some() {
+        if self.busy() || self.web.has_pending_previews() || self.save_due.is_some() {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
         if self.close_after_work && self.work_rx.is_none() {
@@ -364,7 +484,10 @@ impl CompressorApp {
             cancelled,
             ..Default::default()
         };
-        for row in &self.rows {
+        for (index, row) in self.rows.iter().enumerate() {
+            if !self.run_indices.is_empty() && !self.run_indices.contains(&index) {
+                continue;
+            }
             match &row.status {
                 Status::Done(result) => {
                     summary.input += result.input_bytes;
@@ -380,100 +503,120 @@ impl CompressorApp {
     }
 
     fn settings_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Impostazioni");
+        let t = i18n::get(self.settings.language);
+        ui.heading(t.settings_heading);
         ui.label(
-            RichText::new("Preferenze salvate automaticamente")
+            RichText::new(t.settings_auto_saved)
                 .small()
                 .color(theme::MUTED),
         );
         ui.add_space(theme::GAP);
-        theme::card(ui, "01", "Converti formato", |ui| {
-            ui.checkbox(&mut self.settings.convert_format, "Converti formato");
-            if self.settings.convert_format {
-                egui::ComboBox::from_id_salt("output_format")
-                    .selected_text(self.settings.format.label())
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for format in OutputFormat::ALL {
-                            ui.selectable_value(&mut self.settings.format, format, format.label());
-                        }
-                    });
-            } else {
-                ui.label(
-                    RichText::new("Ogni immagine mantiene il proprio formato originale.")
-                        .small()
-                        .color(theme::MUTED),
-                );
-            }
-            ui.label(
-                RichText::new(
-                    "Trasparenza mantenuta dove supportata; altrimenti sfondo bianco automatico.",
-                )
-                .small()
-                .color(theme::MUTED),
-            );
-        });
-        theme::card(ui, "02", "Comprimi", |ui| {
-            ui.checkbox(&mut self.settings.compression, "Comprimi");
-            if self.settings.compression {
-                ui.horizontal(|ui| {
+        let convert_on = self.settings.convert_format;
+        theme::toggle_card(
+            ui,
+            "01",
+            t.card_convert_title,
+            &mut self.settings.convert_format,
+            true,
+            |ui| {
+                if convert_on {
+                    egui::ComboBox::from_id_salt("output_format")
+                        .selected_text(self.settings.format.label())
+                        .width(ui.available_width())
+                        .show_ui(ui, |ui| {
+                            for format in OutputFormat::ALL {
+                                ui.selectable_value(
+                                    &mut self.settings.format,
+                                    format,
+                                    format.label(),
+                                );
+                            }
+                        });
                     ui.label(
-                        if self.settings.convert_format && self.settings.format == OutputFormat::Png
-                        {
-                            "Compressione"
-                        } else {
-                            "Qualità"
-                        },
+                        RichText::new(t.transparency_hint)
+                            .small()
+                            .color(theme::MUTED),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                } else {
+                    ui.label(
+                        RichText::new(t.keep_original_format_hint)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
+            },
+        );
+        let compress_on = self.settings.compression;
+        let show_compress_body = compress_on || self.settings.convert_format || self.settings.resize;
+        theme::toggle_card(
+            ui,
+            "02",
+            t.card_compress_title,
+            &mut self.settings.compression,
+            show_compress_body,
+            |ui| {
+                if compress_on {
+                    ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("{} / 100", self.settings.quality))
-                                .strong()
-                                .color(theme::ACCENT),
+                            if self.settings.convert_format
+                                && self.settings.format == OutputFormat::Png
+                            {
+                                t.compression_level
+                            } else {
+                                t.quality_label
+                            },
                         );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{} / 100", self.settings.quality))
+                                    .strong()
+                                    .color(theme::ACCENT),
+                            );
+                        });
                     });
-                });
-                ui.spacing_mut().slider_width = ui.available_width();
-                ui.add_enabled(
-                    !self.settings.convert_format
-                        || !matches!(
-                            self.settings.format,
-                            OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif
-                        ),
-                    egui::Slider::new(&mut self.settings.quality, 0..=100).show_value(false),
-                );
-                let hint = match (self.settings.convert_format, self.settings.format) {
-                    (false, _) => {
-                        "Qualità applicata dove supportata. PNG è senza perdita; BMP/TIFF/GIF hanno qualità fissa."
-                    }
-                    (true, OutputFormat::Png) => {
-                        "Senza perdita: veloce 0–33, normale 34–66, massima 67–100."
-                    }
-                    (true, OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif) => {
-                        "Qualità fissa. Il file potrebbe diventare più grande."
-                    }
-                    (true, OutputFormat::Jpeg) => "Più qualità, più dettaglio. Trasparenza su bianco.",
-                    (true, OutputFormat::Avif) => {
-                        "Con trasparenza, qualità 100 automatica per il canale alpha."
-                    }
-                    _ => "Più qualità, più dettaglio. Trasparenza conservata.",
-                };
-                ui.label(RichText::new(hint).small().color(theme::MUTED));
-            } else if self.settings.convert_format || self.settings.resize {
-                ui.label(
-                    RichText::new("Solo codifica del formato: PNG non compresso, WebP lossless; JPEG/AVIF a qualità 100, non necessariamente senza perdita. GIF usa una palette limitata.")
-                        .small()
-                        .color(theme::MUTED),
-                );
-            }
-        });
-        theme::card(ui, "03", "Dimensioni", |ui| {
-            ui.checkbox(&mut self.settings.resize, "Ridimensiona immagine");
-            if self.settings.resize {
+                    ui.spacing_mut().slider_width = ui.available_width();
+                    ui.add_enabled(
+                        !self.settings.convert_format
+                            || !matches!(
+                                self.settings.format,
+                                OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif
+                            ),
+                        egui::Slider::new(&mut self.settings.quality, 0..=100).show_value(false),
+                    );
+                    let hint = match (self.settings.convert_format, self.settings.format) {
+                        (false, _) => t.hint_orig_format,
+                        (true, OutputFormat::Png) => t.hint_png,
+                        (true, OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif) => {
+                            t.hint_fixed_quality
+                        }
+                        (true, OutputFormat::Jpeg) => t.hint_jpeg,
+                        (true, OutputFormat::Avif) => t.hint_avif,
+                        _ => t.hint_default_quality,
+                    };
+                    ui.label(RichText::new(hint).small().color(theme::MUTED));
+                    ui.checkbox(&mut self.settings.skip_if_larger, t.skip_if_larger)
+                        .on_hover_text(t.skip_if_larger_tip);
+                } else {
+                    ui.label(
+                        RichText::new(t.encode_only_hint)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
+            },
+        );
+        let resize_on = self.settings.resize;
+        theme::toggle_card(
+            ui,
+            "03",
+            t.card_size_title,
+            &mut self.settings.resize,
+            resize_on,
+            |ui| {
                 ui.columns(2, |columns| {
                     for (column, (edge, label)) in columns.iter_mut().zip([
-                        (ResizeEdge::Long, "Lato lungo"),
-                        (ResizeEdge::Short, "Lato corto"),
+                        (ResizeEdge::Long, t.long_edge),
+                        (ResizeEdge::Short, t.short_edge),
                     ]) {
                         if column
                             .add_sized(
@@ -488,29 +631,25 @@ impl CompressorApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Dimensione massima");
+                    ui.label(t.max_dimension);
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_sized(
-                            [100.0, 34.0],
-                            egui::DragValue::new(&mut self.settings.long_edge)
-                                .range(1..=100_000)
-                                .suffix(" px")
-                                .speed(10),
-                        );
+                        theme::number_input(ui, &mut self.settings.long_edge, 104.0, |v| {
+                            v.range(1..=100_000).suffix(" px").speed(10)
+                        });
                     });
                 });
-            }
-            ui.label(
-                RichText::new("Proporzioni preservate, senza ingrandimenti.")
-                    .small()
-                    .color(theme::MUTED),
-            );
-        });
-        theme::card(ui, "04", "Dove salvare", |ui| {
+                ui.label(
+                    RichText::new(t.resize_hint)
+                        .small()
+                        .color(theme::MUTED),
+                );
+            },
+        );
+        theme::card(ui, "04", t.card_dest_title, |ui| {
             for (destination, label) in [
-                (Destination::SiblingFolder, "Cartella separata"),
-                (Destination::SameFolder, "Accanto agli originali"),
-                (Destination::Replace, "Sostituisci gli originali"),
+                (Destination::SiblingFolder, t.dest_sibling),
+                (Destination::SameFolder, t.dest_same),
+                (Destination::Replace, t.dest_replace),
             ] {
                 let text = RichText::new(label).color(if destination == Destination::Replace {
                     theme::WARNING
@@ -529,11 +668,9 @@ impl CompressorApp {
             }
             ui.label(
                 RichText::new(match self.settings.destination {
-                    Destination::SiblingFolder => {
-                        "Crea una sottocartella «<nome cartella>_converted» dove si trovano le immagini, numerata se esiste già. Le sottocartelle vengono riprodotte e i nomi dei file restano invariati."
-                    }
-                    Destination::SameFolder => "Crea copie. Gli originali rimangono intatti.",
-                    Destination::Replace => "Irreversibile: richiede conferma. Conserva un backup.",
+                    Destination::SiblingFolder => t.dest_sibling_hint,
+                    Destination::SameFolder => t.dest_same_hint,
+                    Destination::Replace => t.dest_replace_hint,
                 })
                 .small()
                 .color(if self.settings.destination == Destination::Replace {
@@ -545,19 +682,20 @@ impl CompressorApp {
             // Il suffisso serve solo accanto agli originali: la cartella
             // separata si chiama da sola e la sostituzione non lo usa.
             if self.settings.destination == Destination::SameFolder {
-                ui.label("Suffisso file");
-                ui.add_sized(
-                    [ui.available_width(), 34.0],
-                    egui::TextEdit::singleline(&mut self.settings.suffix),
+                ui.label(t.file_suffix);
+                ui.add(
+                    theme::text_input(&mut self.settings.suffix)
+                        .desired_width(ui.available_width()),
                 );
                 ui.label(
                     RichText::new(format!(
-                        "Esempio: foto{}.{}",
+                        "{}{}.{}",
+                        t.example_prefix,
                         self.settings.file_suffix(),
                         if self.settings.convert_format {
                             self.settings.format.extension()
                         } else {
-                            "estensione originale"
+                            t.original_ext
                         }
                     ))
                     .small()
@@ -568,53 +706,25 @@ impl CompressorApp {
         if let Err(err) = self.settings.validate() {
             ui.colored_label(theme::DANGER, err.to_string());
         }
-        theme::card(ui, "05", "Privacy e metadati", |ui| {
-            ui.checkbox(
-                &mut self.settings.strip_metadata,
-                "Rimuovi tutti i metadati",
-            );
-            ui.label(RichText::new(if self.settings.strip_metadata {
-                "Non copia EXIF, GPS, ICC, XMP, commenti o miniature incorporate. Rimuovere ICC può cambiare la resa dei colori."
-            } else {
-                "Conserva EXIF e ICC dove supportati. Altri metadati non sono garantiti: verifica gli avvisi del risultato."
-            }).small().color(theme::MUTED));
-        });
-        #[cfg(target_os = "macos")]
-        theme::card(ui, "06", "Aggiornamenti app", |ui| {
-            ui.checkbox(
-                &mut self.settings.check_updates,
-                "Controlla aggiornamenti all'avvio",
-            );
-            ui.label(
-                RichText::new(if self.settings.check_updates {
-                    "All'avvio Marzianetto contatta GitHub per cercare una nuova versione."
-                } else {
-                    "Nessuna connessione all'avvio. Puoi cercare le novità quando vuoi qui sotto."
-                })
-                .small()
-                .color(theme::MUTED),
-            );
-            ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(
-                        !self.updater.checking(),
-                        egui::Button::new("Cerca aggiornamenti adesso"),
-                    )
-                    .clicked()
-                {
-                    self.updater
-                        .check_now(ui.ctx(), self.settings.skipped_update.clone());
-                }
-                if self.updater.checking() {
-                    ui.spinner();
-                    ui.label(
-                        RichText::new("Ricerca in corso…")
-                            .small()
-                            .color(theme::MUTED),
-                    );
-                }
-            });
-        });
+        let strip_on = self.settings.strip_metadata;
+        theme::toggle_card(
+            ui,
+            "05",
+            t.card_privacy_title,
+            &mut self.settings.strip_metadata,
+            true,
+            |ui| {
+                ui.label(
+                    RichText::new(if strip_on {
+                        t.strip_on_hint
+                    } else {
+                        t.strip_off_hint
+                    })
+                    .small()
+                    .color(theme::MUTED),
+                );
+            },
+        );
         if let Some(error) = &self.settings_error {
             ui.colored_label(Color32::LIGHT_RED, error);
         }
@@ -630,8 +740,29 @@ impl CompressorApp {
         let mut toggle_indices: Vec<(usize, bool, bool)> = Vec::new();
         let mut toggle_all: Option<bool> = None;
         let mut bulk_remove = false;
+        let mut sort_request: Option<SortColumn> = None;
         let editable = self.work_rx.is_none() && self.import_rx.is_none();
         let shift_held = ui.input(|i| i.modifiers.shift);
+
+        let query = self.filter.trim().to_ascii_lowercase();
+        let visible: Vec<usize> = if query.is_empty() {
+            (0..self.rows.len()).collect()
+        } else {
+            self.rows
+                .iter()
+                .enumerate()
+                .filter_map(|(index, row)| {
+                    let path_match = row
+                        .source
+                        .path
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .contains(&query);
+                    let format_match = row.source.format.to_ascii_lowercase().contains(&query);
+                    (path_match || format_match).then_some(index)
+                })
+                .collect()
+        };
 
         if editable && !self.rows.is_empty() {
             let select_all_shortcut = !ui.ctx().wants_keyboard_input()
@@ -650,9 +781,26 @@ impl CompressorApp {
             }
         }
 
+        let t = i18n::get(self.settings.language);
+        if visible.is_empty() {
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(t.no_filter_match).color(theme::MUTED));
+                if ui.button(t.clear_filter).clicked() {
+                    self.filter.clear();
+                }
+            });
+            return;
+        }
+
         // Un'altezza per riga, misurata sull'anteprima reale: le immagini
         // panoramiche non sprecano lo spazio verticale di quelle quadrate.
-        let heights: Vec<f32> = self.rows.iter().map(preview_row_height).collect();
+        let heights: Vec<f32> = visible
+            .iter()
+            .map(|&index| preview_row_height(&self.rows[index]))
+            .collect();
+        let active_sort = self.sort_column;
+        let sort_asc = self.sort_ascending;
         TableBuilder::new(ui)
             .striped(true)
             // Colonne fisse: la colonna del nome assorbe lo spazio in più e
@@ -670,40 +818,64 @@ impl CompressorApp {
             .header(36.0, |mut header| {
                 header.col(|ui| {
                     let all_selected =
-                        !self.rows.is_empty() && self.rows.iter().all(|r| r.selected);
+                        !visible.is_empty() && visible.iter().all(|&i| self.rows[i].selected);
                     let mut checked = all_selected;
                     if ui
                         .add_enabled(
-                            editable && !self.rows.is_empty(),
+                            editable && !visible.is_empty(),
                             egui::Checkbox::without_text(&mut checked),
                         )
                         .on_hover_text(if all_selected {
-                            "Deseleziona tutte"
+                            t.deselect_all_cb
                         } else {
-                            "Seleziona tutte"
+                            t.select_all_cb
                         })
                         .clicked()
                     {
                         toggle_all = Some(!all_selected);
                     }
                 });
-                for name in [
-                    "Foto",
-                    "Nome / percorso",
-                    "Formato",
-                    "Originale",
-                    "Output",
-                    "Risparmio",
-                    "",
+                for (name, sort_col) in [
+                    (t.col_photo, None),
+                    (t.col_name, Some(SortColumn::Name)),
+                    (t.col_format, Some(SortColumn::Format)),
+                    (t.col_original, Some(SortColumn::InputSize)),
+                    (t.col_output, Some(SortColumn::OutputSize)),
+                    (t.col_savings, Some(SortColumn::Savings)),
+                    ("", None),
                 ] {
                     header.col(|ui| {
-                        ui.label(RichText::new(name).small().strong().color(theme::MUTED));
+                        if let Some(col) = sort_col {
+                            let label = if active_sort == Some(col) {
+                                format!("{name} {}", if sort_asc { "↑" } else { "↓" })
+                            } else {
+                                name.to_string()
+                            };
+                            let color = if active_sort == Some(col) {
+                                theme::ACCENT
+                            } else {
+                                theme::MUTED
+                            };
+                            if ui
+                                .add_enabled(
+                                    editable,
+                                    egui::Button::new(RichText::new(label).small().strong().color(color))
+                                        .frame(false),
+                                )
+                                .on_hover_text(t.sort_tip)
+                                .clicked()
+                            {
+                                sort_request = Some(col);
+                            }
+                        } else {
+                            ui.label(RichText::new(name).small().strong().color(theme::MUTED));
+                        }
                     });
                 }
             })
             .body(|body| {
                 body.heterogeneous_rows(heights.into_iter(), |mut table_row| {
-                    let index = table_row.index();
+                    let index = visible[table_row.index()];
                     let row = &self.rows[index];
                     table_row.set_selected(row.selected);
                     table_row.col(|ui| {
@@ -748,10 +920,7 @@ impl CompressorApp {
                                     row.source.format
                                 ));
                                 if row.replaced {
-                                    ui.colored_label(
-                                        Color32::YELLOW,
-                                        "Anteprima dell'originale, ora sostituito.",
-                                    );
+                                    ui.colored_label(Color32::YELLOW, t.replaced_preview_note);
                                 }
                             });
                             // Dimensioni in pixel sempre visibili sotto la miniatura.
@@ -819,14 +988,14 @@ impl CompressorApp {
                     });
                     table_row.col(|ui| match &row.status {
                         Status::Ready => {
-                            ui.weak("In attesa");
+                            ui.weak(t.status_ready);
                         }
                         Status::Working => {
                             ui.spinner();
-                            ui.label("In corso");
+                            ui.label(t.status_working);
                         }
                         Status::Error(error) => {
-                            ui.colored_label(theme::DANGER, "Errore")
+                            ui.colored_label(theme::DANGER, t.status_error)
                                 .on_hover_text(error);
                         }
                         Status::Done(result) => {
@@ -841,7 +1010,7 @@ impl CompressorApp {
                                     RichText::new(format_savings(result.saved_bytes())).small(),
                                 );
                                 if let Some(warning) = &result.warning {
-                                    ui.colored_label(Color32::YELLOW, "Avviso")
+                                    ui.colored_label(Color32::YELLOW, t.status_warning)
                                         .on_hover_text(warning);
                                 }
                             });
@@ -862,10 +1031,8 @@ impl CompressorApp {
                                     )
                                     .min_size(Vec2::new(28.0, 26.0)),
                                 )
-                                .on_hover_text("Rimuovi dalla lista")
-                                .on_disabled_hover_text(
-                                    "Attendi la fine dell'elaborazione per modificare la lista",
-                                )
+                                .on_hover_text(t.remove_row_tip)
+                                .on_disabled_hover_text(t.wait_processing_tip)
                                 .clicked()
                             {
                                 remove_index = Some(index);
@@ -878,7 +1045,7 @@ impl CompressorApp {
                                     )
                                     .min_size(Vec2::new(28.0, 26.0)),
                                 )
-                                .on_hover_text("Mostra la cartella del file")
+                                .on_hover_text(t.reveal_row_tip)
                                 .clicked()
                             {
                                 reveal_index = Some(index);
@@ -911,17 +1078,13 @@ impl CompressorApp {
             }
         }
         if let Some(all_state) = toggle_all {
-            for r in &mut self.rows {
-                r.selected = all_state;
+            for &index in &visible {
+                self.rows[index].selected = all_state;
             }
             self.last_selected = None;
         }
         if bulk_remove && editable {
-            self.rows.retain(|r| !r.selected);
-            self.last_selected = None;
-            if self.rows.is_empty() {
-                self.summary = None;
-            }
+            self.remove_selected();
         }
         if let Some(index) = remove_index {
             if index < self.rows.len() {
@@ -932,6 +1095,11 @@ impl CompressorApp {
                 }
             }
         }
+        if let Some(col) = sort_request {
+            if editable {
+                self.sort_rows(col);
+            }
+        }
         if let Some(index) = reveal_index {
             if let Some(row) = self.rows.get(index) {
                 integration::reveal_in_folder(&row.source.path);
@@ -939,41 +1107,155 @@ impl CompressorApp {
         }
     }
 
-    fn popups(&mut self, ctx: &egui::Context) {
-        self.web.show(ctx, &mut self.settings);
-        if self.show_integration {
-            let mut open = self.show_integration;
-            egui::Window::new("Integrazione con il sistema").open(&mut open)
-                .collapsible(false).resizable(false).default_width(480.0).show(ctx, |ui| {
-                    ui.heading("Invia immagini dal menu contestuale");
-                    ui.label(integration::description());
-                    ui.add_space(theme::GAP);
-                    ui.colored_label(if self.integration_installed { theme::ACCENT } else { theme::MUTED },
-                        if self.integration_installed { "Installato per questo utente" } else { "Non ancora installato" });
-                    ui.label(RichText::new("Nessun privilegio amministrativo. Le associazioni predefinite non cambiano. Se sposti l'eseguibile, reinstalla il menu.").small().color(theme::MUTED));
+    fn preferences_popup(&mut self, ctx: &egui::Context) {
+        let t = i18n::get(self.settings.language);
+        let mut open = self.show_preferences;
+        egui::Window::new(t.prefs_title)
+            .id(egui::Id::new("app_preferences"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(500.0)
+            .show(ctx, |ui| {
+                theme::card(ui, "01", t.prefs_language_title, |ui| {
                     ui.horizontal(|ui| {
-                        let ready = !self.busy() && std::env::var_os("FLATPAK_ID").is_none();
-                        if ui.add_enabled(ready, theme::primary(if self.integration_installed { "Reinstalla menu" } else { "Installa menu" })).clicked() {
+                        for lang in Language::ALL {
+                            if ui
+                                .add(
+                                    egui::Button::new(lang.label())
+                                        .selected(self.settings.language == lang)
+                                        .min_size(Vec2::new(120.0, 32.0)),
+                                )
+                                .clicked()
+                            {
+                                self.settings.language = lang;
+                            }
+                        }
+                    });
+                    ui.label(
+                        RichText::new(t.prefs_language_hint)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                });
+
+                theme::card(ui, "02", t.prefs_updates_title, |ui| {
+                    ui.checkbox(&mut self.settings.check_updates, t.prefs_check_updates);
+                    ui.label(
+                        RichText::new(if self.settings.check_updates {
+                            t.prefs_updates_on_hint
+                        } else {
+                            t.prefs_updates_off_hint
+                        })
+                        .small()
+                        .color(theme::MUTED),
+                    );
+                    #[cfg(target_os = "macos")]
+                    {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.updater.checking(),
+                                    egui::Button::new(t.prefs_check_now),
+                                )
+                                .clicked()
+                            {
+                                self.updater
+                                    .check_now(ui.ctx(), self.settings.skipped_update.clone());
+                            }
+                            if self.updater.checking() {
+                                ui.spinner();
+                                ui.label(
+                                    RichText::new(t.prefs_checking)
+                                        .small()
+                                        .color(theme::MUTED),
+                                );
+                            }
+                        });
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    ui.label(
+                        RichText::new(t.prefs_updates_desktop_note)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                });
+
+                theme::card(ui, "03", t.prefs_context_title, |ui| {
+                    ui.label(integration::description());
+                    ui.add_space(4.0);
+                    ui.colored_label(
+                        if self.integration_installed {
+                            theme::ACCENT
+                        } else {
+                            theme::MUTED
+                        },
+                        if self.integration_installed {
+                            t.prefs_context_installed
+                        } else {
+                            t.prefs_context_not_installed
+                        },
+                    );
+                    ui.label(
+                        RichText::new(t.prefs_context_note)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let ready = !self.busy();
+                        if ui
+                            .add_enabled(
+                                ready,
+                                theme::primary(if self.integration_installed {
+                                    t.prefs_context_reinstall
+                                } else {
+                                    t.prefs_context_install
+                                }),
+                            )
+                            .clicked()
+                        {
                             self.change_integration(true);
                         }
-                        if ui.add_enabled(ready && self.integration_installed, egui::Button::new("Rimuovi").min_size(Vec2::new(120.0, 40.0))).clicked() {
+                        if ui
+                            .add_enabled(
+                                ready && self.integration_installed,
+                                egui::Button::new(t.prefs_context_remove)
+                                    .min_size(Vec2::new(120.0, 40.0)),
+                            )
+                            .clicked()
+                        {
                             self.change_integration(false);
                         }
                     });
-                    if self.integration_rx.is_some() { ui.spinner(); }
-                    if let Some(message) = &self.integration_message { ui.separator(); ui.label(message); }
+                    if self.integration_rx.is_some() {
+                        ui.spinner();
+                    }
+                    if let Some(message) = &self.integration_message {
+                        ui.separator();
+                        ui.label(message);
+                    }
                 });
-            self.show_integration = open;
+            });
+        self.show_preferences = open;
+    }
+
+    fn popups(&mut self, ctx: &egui::Context) {
+        self.web.show(ctx, &mut self.settings);
+        if self.show_preferences {
+            self.preferences_popup(ctx);
         }
+        let t = i18n::get(self.settings.language);
         if self.confirm_close {
             egui::Modal::new(egui::Id::new("close_prompt")).show(ctx, |ui| {
-                ui.heading("Elaborazione in corso");
-                ui.label("Attendi la fine del file in corso prima di chiudere.");
+                ui.heading(t.close_prompt_title);
+                ui.label(t.close_prompt_body);
                 ui.horizontal(|ui| {
-                    if ui.button("Continua elaborazione").clicked() {
+                    if ui.button(t.close_prompt_continue).clicked() {
                         self.confirm_close = false;
                     }
-                    if ui.button("Interrompi e chiudi dopo questo file").clicked() {
+                    if ui.button(t.close_prompt_stop).clicked() {
                         self.cancel.store(true, Ordering::Relaxed);
                         self.close_after_work = true;
                         self.confirm_close = false;
@@ -983,8 +1265,8 @@ impl CompressorApp {
         }
         if self.pending_folders.front().is_some() {
             egui::Modal::new(egui::Id::new("folder_prompt")).show(ctx, |ui| {
-                ui.heading("Importa cartelle");
-                ui.label("Includere le sottocartelle o solo la cartella principale?");
+                ui.heading(t.folder_prompt_title);
+                ui.label(t.folder_prompt_body);
                 if let Some(paths) = self.pending_folders.front() {
                     for path in paths.iter().filter(|path| path.is_dir()).take(4) {
                         ui.label(RichText::new(path.display().to_string()).small().weak());
@@ -992,30 +1274,36 @@ impl CompressorApp {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Includi sottocartelle").clicked() {
+                    if ui.button(t.folder_prompt_subfolders).clicked() {
                         if let Some(paths) = self.pending_folders.pop_front() {
                             self.start_import(paths, true);
                         }
                     }
-                    if ui.button("Solo principale").clicked() {
+                    if ui.button(t.folder_prompt_main_only).clicked() {
                         if let Some(paths) = self.pending_folders.pop_front() {
                             self.start_import(paths, false);
                         }
                     }
-                    if ui.button("Annulla").clicked() {
+                    if ui.button(t.cancel).clicked() {
                         self.pending_folders.pop_front();
                     }
                 });
             });
         }
         if self.confirm_replace {
+            let count = self.target_indices().len();
             egui::Modal::new(egui::Id::new("replace_prompt")).show(ctx, |ui| {
-                ui.heading("Sostituire gli originali?");
-                ui.label(format!("Stai per sostituire {} immagini. L'operazione non è annullabile.", self.rows.len()));
-                ui.label("Conserva una copia di backup. Anche file più grandi possono sostituire gli originali.");
+                ui.heading(t.replace_prompt_title);
+                ui.label(format!("{count} {}", t.images_word));
+                ui.label(t.replace_prompt_note);
                 ui.horizontal(|ui| {
-                    if ui.button("Annulla").clicked() { self.confirm_replace = false; }
-                    if ui.button(RichText::new("Conferma sostituzione").color(Color32::LIGHT_RED)).clicked() {
+                    if ui.button(t.cancel).clicked() {
+                        self.confirm_replace = false;
+                    }
+                    if ui
+                        .button(RichText::new(t.replace_prompt_confirm).color(Color32::LIGHT_RED))
+                        .clicked()
+                    {
                         self.confirm_replace = false;
                         self.start_compression();
                     }
@@ -1023,7 +1311,7 @@ impl CompressorApp {
             });
         }
         if self.show_messages {
-            egui::Window::new("Messaggi e problemi di importazione")
+            egui::Window::new(t.messages_window_title)
                 .open(&mut self.show_messages)
                 .default_width(600.0)
                 .show(ctx, |ui| {
@@ -1053,14 +1341,31 @@ impl CompressorApp {
             let _ = tx.send((integration::installed(), result));
         });
     }
-}
 
-impl eframe::App for CompressorApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll(ctx);
+    fn handle_window_events(&mut self, ctx: &egui::Context) {
         if ctx.input(|input| input.viewport().close_requested()) && self.work_rx.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_close = !self.close_after_work;
+        }
+        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+            if self.confirm_replace {
+                self.confirm_replace = false;
+            } else if self.confirm_close {
+                self.confirm_close = false;
+            } else if !self.pending_folders.is_empty() {
+                self.pending_folders.pop_front();
+            } else if self.show_messages {
+                self.show_messages = false;
+            } else if self.show_preferences {
+                self.show_preferences = false;
+            } else if self.web.open && !self.web.active() {
+                self.web.open = false;
+            } else if !ctx.wants_keyboard_input() && self.rows.iter().any(|r| r.selected) {
+                for r in &mut self.rows {
+                    r.selected = false;
+                }
+                self.last_selected = None;
+            }
         }
         let dropped: Vec<_> = ctx.input(|input| {
             input
@@ -1079,10 +1384,10 @@ impl eframe::App for CompressorApp {
                 self.receive_paths(dropped);
             }
         }
-        let blocked = self.busy()
-            || !self.pending_folders.is_empty()
-            || self.confirm_replace
-            || self.close_after_work;
+    }
+
+    fn toolbar(&mut self, ctx: &egui::Context, blocked: bool) {
+        let t = i18n::get(self.settings.language);
         egui::TopBottomPanel::top("toolbar")
             .frame(theme::panel_frame())
             .show(ctx, |ui| {
@@ -1100,7 +1405,7 @@ impl eframe::App for CompressorApp {
                     if ui
                         .add_enabled(
                             !blocked,
-                            egui::Button::new("+ Immagini").min_size(Vec2::new(112.0, 40.0)),
+                            egui::Button::new(t.add_images).min_size(Vec2::new(112.0, 40.0)),
                         )
                         .clicked()
                     {
@@ -1109,7 +1414,7 @@ impl eframe::App for CompressorApp {
                     if ui
                         .add_enabled(
                             !blocked,
-                            egui::Button::new("+ Cartella").min_size(Vec2::new(112.0, 40.0)),
+                            egui::Button::new(t.add_folder).min_size(Vec2::new(112.0, 40.0)),
                         )
                         .clicked()
                     {
@@ -1118,7 +1423,7 @@ impl eframe::App for CompressorApp {
                     if ui
                         .add_enabled(
                             !blocked,
-                            egui::Button::new("+ Da web").min_size(Vec2::new(104.0, 40.0)),
+                            egui::Button::new(t.from_web).min_size(Vec2::new(104.0, 40.0)),
                         )
                         .clicked()
                     {
@@ -1128,17 +1433,16 @@ impl eframe::App for CompressorApp {
                         if ui
                             .add_enabled(
                                 !blocked,
-                                egui::Button::new("Menu di sistema")
-                                    .min_size(Vec2::new(132.0, 40.0)),
+                                egui::Button::new(t.app_menu).min_size(Vec2::new(124.0, 40.0)),
                             )
                             .clicked()
                         {
-                            self.show_integration = true;
+                            self.show_preferences = true;
                         }
                         if ui
                             .add_enabled(
                                 !blocked && !self.rows.is_empty(),
-                                egui::Button::new("Svuota lista").min_size(Vec2::new(104.0, 40.0)),
+                                egui::Button::new(t.clear_list).min_size(Vec2::new(104.0, 40.0)),
                             )
                             .clicked()
                         {
@@ -1146,34 +1450,15 @@ impl eframe::App for CompressorApp {
                             self.last_selected = None;
                             self.summary = None;
                         }
-                        let selected_count = self.rows.iter().filter(|r| r.selected).count();
-                        if selected_count > 0 {
-                            if ui
-                                .add_enabled(
-                                    !blocked,
-                                    egui::Button::new(
-                                        RichText::new(format!(
-                                            "Rimuovi selezionate ({selected_count})"
-                                        ))
-                                        .color(theme::DANGER),
-                                    )
-                                    .min_size(Vec2::new(170.0, 40.0)),
-                                )
-                                .on_hover_text("Rimuove tutte le immagini selezionate dalla lista")
-                                .clicked()
-                            {
-                                self.rows.retain(|r| !r.selected);
-                                self.last_selected = None;
-                                if self.rows.is_empty() {
-                                    self.summary = None;
-                                }
-                            }
-                        }
                         if !self.messages.is_empty()
                             && ui
                                 .button(
-                                    RichText::new(format!("Messaggi ({})", self.messages.len()))
-                                        .color(theme::WARNING),
+                                    RichText::new(format!(
+                                        "{} ({})",
+                                        t.messages_btn,
+                                        self.messages.len()
+                                    ))
+                                    .color(theme::WARNING),
                                 )
                                 .clicked()
                         {
@@ -1182,92 +1467,228 @@ impl eframe::App for CompressorApp {
                     });
                 });
             });
-        egui::TopBottomPanel::bottom("status").frame(theme::panel_frame()).show(ctx, |ui| {
-            if self.work_rx.is_some() {
-                ui.horizontal(|ui| {
-                    let progress = self.completed as f32 / self.rows.len().max(1) as f32;
-                    ui.add(egui::ProgressBar::new(progress).fill(theme::ACCENT).text(format!("{} / {} immagini", self.completed, self.rows.len())).desired_width(ui.available_width() - 270.0));
-                    if ui.add_enabled(!self.cancel.load(Ordering::Relaxed), egui::Button::new("Interrompi dopo questo file")).clicked() {
-                        self.cancel.store(true, Ordering::Relaxed);
-                    }
-                });
-            } else {
-                ui.horizontal(|ui| {
-                    let replaced = self.rows.iter().any(|row| row.replaced);
-                    let valid = self.settings.validate().is_ok();
-                    if self.settings.has_operation() {
-                        if ui.add_enabled(!blocked && !self.rows.is_empty() && !replaced && valid,
-                            theme::primary(self.settings.action_label())).clicked() {
-                            if self.settings.destination == Destination::Replace { self.confirm_replace = true; }
-                            else { self.start_compression(); }
-                        }
-                    } else {
-                        ui.label("Attiva un'operazione nelle impostazioni.");
-                    }
-                    if self.import_rx.is_some() { ui.spinner(); ui.label("Importazione e anteprime…"); }
-                    else if self.dialog_rx.is_some() { ui.label("Selezione file…"); }
-                    else if replaced { ui.label("Originali sostituiti: svuota e ricarica la lista per un altro ciclo."); }
-                    else {
-                        ui.vertical(|ui| {
-                            ui.label(RichText::new(format!("{} immagini • {}", self.rows.len(), format_bytes(self.rows.iter().map(|row| row.source.bytes).sum()))).strong());
-                            ui.label(RichText::new(format!("Output {} • {}", self.settings.output_label(), if self.settings.resize { "Ridimensionamento attivo" } else { "Dimensioni originali" })).small().color(theme::MUTED));
-                        });
-                    }
-                    // Dopo una conversione riuscita, sulla stessa riga del
-                    // bottone principale: a destra, stessa misura (230×40).
-                    if self.summary.as_ref().is_some_and(|summary| summary.succeeded > 0) {
-                        if let Some(dir) = self.output_dir() {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new("Apri cartella dei risultati")
-                                            .min_size(Vec2::new(230.0, 40.0)),
-                                    )
-                                    .on_hover_text(dir.display().to_string())
-                                    .clicked()
-                                {
-                                    integration::reveal(&dir);
-                                }
-                            });
-                        }
-                    }
-                });
-            }
-            if let Some(summary) = &self.summary {
-                ui.add_space(theme::GAP);
-                ui.columns(3, |columns| {
-                    for (column, (label, value, color)) in columns.iter_mut().zip([
-                        (if summary.cancelled { "INTERROTTO" } else { "COMPLETATO" }, format!("{} immagini · {} errori", summary.succeeded, summary.failed), theme::TEXT),
-                        ("PRIMA → DOPO", format!("{} → {}", format_bytes(summary.input), format_bytes(summary.output)), theme::BLUE),
-                        ("RISPARMIO TOTALE", format!("{} · {:.1}%", format_savings(summary.input as i128 - summary.output as i128), savings_percent(summary.input, summary.output)),
-                            if summary.output <= summary.input { theme::ACCENT } else { theme::WARNING }),
-                    ]) {
-                        egui::Frame::new().fill(theme::SURFACE).corner_radius(8).inner_margin(12).show(column, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new(label).small().color(theme::MUTED));
-                            ui.label(RichText::new(value).size(18.0).strong().color(color));
-                        });
-                    }
-                });
-                if self.run_destination == Destination::Replace {
-                    ui.label(RichText::new(if summary.retained > 0 {
-                        "Alcuni originali sono stati conservati: verifica gli avvisi prima di eliminare file."
-                    } else {
-                        "Gli originali elaborati correttamente sono stati sostituiti. Valori negativi indicano un aumento di spazio."
-                    }).small().weak());
-                }
-            }
-        });
-        let before = self.settings.clone();
-        egui::SidePanel::right("settings")
-            .exact_width(340.0)
-            .resizable(false)
+    }
+
+    fn status_bar(&mut self, ctx: &egui::Context, blocked: bool) {
+        let t = i18n::get(self.settings.language);
+        egui::TopBottomPanel::bottom("status")
             .frame(theme::panel_frame())
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!blocked, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
-                });
+                if self.work_rx.is_some() {
+                    ui.horizontal(|ui| {
+                        let total = self.run_total.max(1);
+                        let progress = self.completed as f32 / total as f32;
+                        let eta = self
+                            .work_started
+                            .filter(|_| self.completed > 0 && self.completed < total)
+                            .map(|started| {
+                                let elapsed = started.elapsed().as_secs_f64();
+                                let remaining = (elapsed / self.completed as f64)
+                                    * (total - self.completed) as f64;
+                                format!(" · ~{}", format_eta(remaining))
+                            })
+                            .unwrap_or_default();
+                        ui.add(
+                            egui::ProgressBar::new(progress)
+                                .fill(theme::ACCENT)
+                                .text(format!(
+                                    "{} / {} {}{eta}",
+                                    self.completed, total, t.images_word
+                                ))
+                                .desired_width(ui.available_width() - 270.0),
+                        );
+                        if ui
+                            .add_enabled(
+                                !self.cancel.load(Ordering::Relaxed),
+                                egui::Button::new(t.stop_after_current),
+                            )
+                            .clicked()
+                        {
+                            self.cancel.store(true, Ordering::Relaxed);
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        let replaced = self.rows.iter().any(|row| row.replaced);
+                        let valid = self.settings.validate().is_ok();
+                        let selected_count = self.rows.iter().filter(|r| r.selected).count();
+                        let can_run = !blocked
+                            && !self.rows.is_empty()
+                            && !replaced
+                            && valid
+                            && self.settings.has_operation();
+                        let run_shortcut = can_run
+                            && !ctx.wants_keyboard_input()
+                            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+                        let action_label = self.settings.action_label(self.settings.language);
+                        if self.settings.has_operation() {
+                            let label = if selected_count > 0 {
+                                format!("{action_label} ({selected_count})")
+                            } else {
+                                action_label.to_string()
+                            };
+                            let tooltip = if selected_count > 0 {
+                                format!("{} ({CMD_KEY}Enter)", t.run_selected_tip_prefix)
+                            } else {
+                                format!("{} ({CMD_KEY}Enter)", t.run_all_tip_prefix)
+                            };
+                            if run_shortcut
+                                || ui
+                                    .add_enabled(can_run, theme::primary(&label))
+                                    .on_hover_text(tooltip)
+                                    .clicked()
+                            {
+                                if self.settings.destination == Destination::Replace {
+                                    self.confirm_replace = true;
+                                } else {
+                                    self.start_compression();
+                                }
+                            }
+                        } else {
+                            ui.label(t.enable_operation_hint);
+                        }
+                        if self.import_rx.is_some() {
+                            ui.spinner();
+                            ui.label(t.importing_previews);
+                        } else if self.dialog_rx.is_some() {
+                            ui.label(t.selecting_files);
+                        } else if replaced {
+                            ui.label(t.originals_replaced_hint);
+                        } else {
+                            ui.vertical(|ui| {
+                                let summary_line = if selected_count > 0 {
+                                    let selected_bytes: u64 = self
+                                        .rows
+                                        .iter()
+                                        .filter(|row| row.selected)
+                                        .map(|row| row.source.bytes)
+                                        .sum();
+                                    format!(
+                                        "{selected_count} / {} {} • {}",
+                                        self.rows.len(),
+                                        t.selected_suffix,
+                                        format_bytes(selected_bytes)
+                                    )
+                                } else {
+                                    format!(
+                                        "{} {} • {}",
+                                        self.rows.len(),
+                                        t.images_word,
+                                        format_bytes(
+                                            self.rows.iter().map(|row| row.source.bytes).sum()
+                                        )
+                                    )
+                                };
+                                ui.label(RichText::new(summary_line).strong());
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Output {} • {}",
+                                        self.settings.output_label(self.settings.language),
+                                        if self.settings.resize {
+                                            t.resize_active
+                                        } else {
+                                            t.original_dimensions
+                                        }
+                                    ))
+                                    .small()
+                                    .color(theme::MUTED),
+                                );
+                            });
+                        }
+                        // Dopo una conversione riuscita, sulla stessa riga del
+                        // bottone principale: a destra, stessa misura (230×40).
+                        if self
+                            .summary
+                            .as_ref()
+                            .is_some_and(|summary| summary.succeeded > 0)
+                        {
+                            if let Some(dir) = self.output_dir() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(t.open_results_folder)
+                                                    .min_size(Vec2::new(230.0, 40.0)),
+                                            )
+                                            .on_hover_text(dir.display().to_string())
+                                            .clicked()
+                                        {
+                                            integration::reveal(&dir);
+                                        }
+                                    },
+                                );
+                            }
+                        }
+                    });
+                }
+                if let Some(summary) = &self.summary {
+                    ui.add_space(theme::GAP);
+                    ui.columns(3, |columns| {
+                        for (column, (label, value, color)) in columns.iter_mut().zip([
+                            (
+                                if summary.cancelled {
+                                    t.summary_interrupted
+                                } else {
+                                    t.summary_completed
+                                },
+                                format!(
+                                    "{} {} · {} {}",
+                                    summary.succeeded, t.images_word, summary.failed, t.errors_word
+                                ),
+                                theme::TEXT,
+                            ),
+                            (
+                                t.summary_before_after,
+                                format!(
+                                    "{} → {}",
+                                    format_bytes(summary.input),
+                                    format_bytes(summary.output)
+                                ),
+                                theme::BLUE,
+                            ),
+                            (
+                                t.summary_total_savings,
+                                format!(
+                                    "{} · {:.1}%",
+                                    format_savings(summary.input as i128 - summary.output as i128),
+                                    savings_percent(summary.input, summary.output)
+                                ),
+                                if summary.output <= summary.input {
+                                    theme::ACCENT
+                                } else {
+                                    theme::WARNING
+                                },
+                            ),
+                        ]) {
+                            egui::Frame::new()
+                                .fill(theme::SURFACE)
+                                .corner_radius(8)
+                                .inner_margin(12)
+                                .show(column, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(RichText::new(label).small().color(theme::MUTED));
+                                    ui.label(RichText::new(value).size(18.0).strong().color(color));
+                                });
+                        }
+                    });
+                    if self.run_destination == Destination::Replace {
+                        ui.label(
+                            RichText::new(if summary.retained > 0 {
+                                t.retained_note
+                            } else {
+                                t.replaced_note
+                            })
+                            .small()
+                            .weak(),
+                        );
+                    }
+                }
             });
+    }
+
+    fn central_panel(&mut self, ctx: &egui::Context, blocked: bool) {
+        let t = i18n::get(self.settings.language);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1276,12 +1697,12 @@ impl eframe::App for CompressorApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.heading("Le tue immagini");
+                    ui.heading(t.your_images);
                     let selected_count = self.rows.iter().filter(|r| r.selected).count();
                     if selected_count > 0 {
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new(format!("{selected_count} selezionate"))
+                            RichText::new(format!("{selected_count} {}", t.selected_suffix))
                                 .small()
                                 .color(theme::ACCENT)
                                 .strong(),
@@ -1291,27 +1712,22 @@ impl eframe::App for CompressorApp {
                                 !blocked,
                                 egui::Button::new(
                                     RichText::new(format!(
-                                        "Rimuovi selezionate ({selected_count})"
+                                        "{} ({selected_count})",
+                                        t.remove_selected_prefix
                                     ))
                                     .color(theme::DANGER)
                                     .strong(),
                                 ),
                             )
-                            .on_hover_text(
-                                "Rimuove tutte le immagini selezionate dalla lista (Backspace / Canc)",
-                            )
+                            .on_hover_text(t.remove_selected_tip)
                             .clicked()
                         {
-                            self.rows.retain(|r| !r.selected);
-                            self.last_selected = None;
-                            if self.rows.is_empty() {
-                                self.summary = None;
-                            }
+                            self.remove_selected();
                         }
                         if ui
                             .add_enabled(
                                 !blocked,
-                                egui::Button::new(RichText::new("Deseleziona").small()),
+                                egui::Button::new(RichText::new(t.deselect).small()),
                             )
                             .clicked()
                         {
@@ -1325,9 +1741,9 @@ impl eframe::App for CompressorApp {
                         if ui
                             .add_enabled(
                                 !blocked,
-                                egui::Button::new(RichText::new("Seleziona tutte").small()),
+                                egui::Button::new(RichText::new(t.select_all).small()),
                             )
-                            .on_hover_text("Seleziona tutte le immagini (⌘A)")
+                            .on_hover_text(format!("{} ({CMD_KEY}A)", t.select_all_tip_prefix))
                             .clicked()
                         {
                             for r in &mut self.rows {
@@ -1337,95 +1753,85 @@ impl eframe::App for CompressorApp {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{} file", self.rows.len()))
+                            RichText::new(format!("{} {}", self.rows.len(), t.files_word))
                                 .small()
                                 .color(theme::BLUE),
                         );
+                        if !self.rows.is_empty() {
+                            if !self.filter.is_empty()
+                                && ui
+                                    .small_button("×")
+                                    .on_hover_text(t.clear_filter)
+                                    .clicked()
+                            {
+                                self.filter.clear();
+                            }
+                            ui.add(
+                                theme::text_input(&mut self.filter)
+                                    .hint_text(t.filter_hint)
+                                    .desired_width(190.0),
+                            );
+                        }
                     });
                 });
-                ui.label(
-                    RichText::new(
-                        "Trascina file o cartelle. Passa su una miniatura per ingrandirla.",
-                    )
-                    .small()
-                    .color(theme::MUTED),
-                );
+                ui.label(RichText::new(t.drag_hint).small().color(theme::MUTED));
                 ui.add_space(theme::GAP);
                 if self.rows.is_empty() {
-                    let height = ui.available_height();
-                    egui::Frame::new()
-                        .fill(theme::PANEL)
-                        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
-                        .corner_radius(16)
-                        .inner_margin(24)
-                        .show(ui, |ui| {
-                            ui.set_min_size(Vec2::new(
-                                ui.available_width(),
-                                (height - 48.0).max(200.0),
-                            ));
-                            ui.vertical_centered(|ui| {
-                                ui.add_space((height * 0.2).max(16.0));
-                                ui.horizontal(|ui| {
-                                    ui.add_space((ui.available_width() - 64.0) / 2.0);
-                                    theme::logo(ui, &self.logo, 64.0);
-                                });
-                                ui.add_space(16.0);
-                                ui.label(
-                                    RichText::new("Trascina le tue immagini qui")
-                                        .size(26.0)
-                                        .strong(),
-                                );
-                                ui.label(
-                                    RichText::new("Trascina qui immagini o intere cartelle")
-                                        .color(theme::MUTED),
-                                );
-                                ui.add_space(theme::GAP);
-                                if ui
-                                    .add_enabled(!blocked, theme::primary("Scegli immagini"))
-                                    .clicked()
-                                {
-                                    self.choose(false);
-                                }
-                                ui.add_space(theme::GAP);
-                                if ui
-                                    .add_enabled(
-                                        !blocked,
-                                        egui::Button::new("Recupera da pagina web")
-                                            .min_size(Vec2::new(190.0, 36.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    self.web.open = true;
-                                }
-                                ui.add_space(16.0);
-                                ui.label(
-                                    RichText::new("JPEG · PNG · WebP · BMP · GIF · TIFF")
-                                        .small()
-                                        .color(theme::BLUE),
-                                );
-                            });
-                        });
+                    self.empty_state(ui, blocked);
                 } else {
                     self.table(ui);
                 }
             });
-        self.popups(ctx);
-        // Il confronto dopo i popup copre anche le modifiche alle preferenze
-        // fatte dalla finestra di importazione dal web.
-        if before != self.settings {
-            self.save_due = Some(Instant::now() + Duration::from_millis(400));
-            ctx.request_repaint_after(Duration::from_millis(400));
-        }
-        #[cfg(target_os = "macos")]
-        if !blocked
-            && !self.show_integration
-            && !self.show_messages
-            && !self.confirm_close
-            && self.updater.show(ctx, &mut self.settings)
-        {
-            self.save_due = Some(Instant::now() + Duration::from_millis(400));
-            ctx.request_repaint_after(Duration::from_millis(400));
-        }
+    }
+
+    fn empty_state(&mut self, ui: &mut egui::Ui, blocked: bool) {
+        let t = i18n::get(self.settings.language);
+        let height = ui.available_height();
+        egui::Frame::new()
+            .fill(theme::PANEL)
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+            .corner_radius(16)
+            .inner_margin(24)
+            .show(ui, |ui| {
+                ui.set_min_size(Vec2::new(ui.available_width(), (height - 48.0).max(200.0)));
+                ui.vertical_centered(|ui| {
+                    ui.add_space((height * 0.2).max(16.0));
+                    ui.horizontal(|ui| {
+                        ui.add_space((ui.available_width() - 64.0) / 2.0);
+                        theme::logo(ui, &self.logo, 64.0);
+                    });
+                    ui.add_space(16.0);
+                    ui.label(RichText::new(t.drop_title).size(26.0).strong());
+                    ui.label(RichText::new(t.drop_subtitle).color(theme::MUTED));
+                    ui.add_space(theme::GAP);
+                    if ui
+                        .add_enabled(!blocked, theme::primary(t.choose_images))
+                        .clicked()
+                    {
+                        self.choose(false);
+                    }
+                    ui.add_space(theme::GAP);
+                    if ui
+                        .add_enabled(
+                            !blocked,
+                            egui::Button::new(t.fetch_from_web).min_size(Vec2::new(190.0, 36.0)),
+                        )
+                        .clicked()
+                    {
+                        self.web.open = true;
+                    }
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new("JPEG · PNG · WebP · BMP · GIF · TIFF")
+                            .small()
+                            .color(theme::BLUE),
+                    );
+                });
+            });
+    }
+
+    fn drop_overlay(&self, ctx: &egui::Context, blocked: bool) {
+        let t = i18n::get(self.settings.language);
         if ctx.input(|input| !input.raw.hovered_files.is_empty()) {
             let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
@@ -1436,15 +1842,53 @@ impl eframe::App for CompressorApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                if blocked {
-                    "Attendi il completamento dell'operazione"
-                } else {
-                    "Rilascia per aggiungere immagini o cartelle"
-                },
+                if blocked { t.drop_busy } else { t.drop_ready },
                 egui::FontId::proportional(26.0),
                 Color32::WHITE,
             );
         }
+    }
+}
+
+impl eframe::App for CompressorApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let before = self.settings.clone();
+        self.poll(ctx);
+        self.handle_window_events(ctx);
+        let blocked = self.busy()
+            || !self.pending_folders.is_empty()
+            || self.confirm_replace
+            || self.close_after_work;
+        self.toolbar(ctx, blocked);
+        self.status_bar(ctx, blocked);
+        egui::SidePanel::right("settings")
+            .exact_width(340.0)
+            .resizable(false)
+            .frame(theme::panel_frame())
+            .show(ctx, |ui| {
+                ui.add_enabled_ui(!blocked, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
+                });
+            });
+        self.central_panel(ctx, blocked);
+        self.popups(ctx);
+        // Il confronto dopo i popup copre anche le modifiche alle preferenze
+        // fatte dalla finestra di importazione dal web.
+        if before != self.settings {
+            self.save_due = Some(Instant::now() + Duration::from_millis(400));
+            ctx.request_repaint_after(Duration::from_millis(400));
+        }
+        #[cfg(target_os = "macos")]
+        if !blocked
+            && !self.show_preferences
+            && !self.show_messages
+            && !self.confirm_close
+            && self.updater.show(ctx, &mut self.settings)
+        {
+            self.save_due = Some(Instant::now() + Duration::from_millis(400));
+            ctx.request_repaint_after(Duration::from_millis(400));
+        }
+        self.drop_overlay(ctx, blocked);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1473,6 +1917,15 @@ fn common_ancestor(a: &Path, b: &Path) -> PathBuf {
         .take_while(|(left, right)| left == right)
         .map(|(part, _)| part)
         .collect()
+}
+
+fn format_eta(seconds: f64) -> String {
+    let secs = seconds.ceil().max(1.0) as u64;
+    if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
 }
 
 #[cfg(test)]
@@ -1560,6 +2013,7 @@ mod tests {
                         convert_format,
                         resize,
                         format: OutputFormat::Avif,
+                        language: Language::It,
                         ..Default::default()
                     };
                     for _ in 0..3 {
@@ -1686,6 +2140,7 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = Language::It;
         // Panoramica, quadrata e verticale: le righe si adattano a ciascuna.
         for (n, dimensions) in [(300, 70), (64, 64), (100, 200)].into_iter().enumerate() {
             let texture = ctx.load_texture(
@@ -1797,6 +2252,7 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = Language::It;
         let texture = ctx.load_texture(
             "test-preview",
             egui::ColorImage::new([1, 1], egui::Color32::BLACK),
@@ -1877,6 +2333,7 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = Language::It;
         app.web.open = true;
         app.web.push_item_for_tests(crate::web::WebImage {
             url: url::Url::parse("https://esempio.it/foto-1920x1080.jpg").unwrap(),
@@ -1916,7 +2373,7 @@ mod tests {
             "Recupera da pagina web",
             "Seleziona tutte",
             "1920×1080",
-            "Importa 0 immagini",
+            "Scegli immagini (0)",
         ] {
             assert!(
                 labels.iter().any(|label| label.contains(expected)),
@@ -1930,6 +2387,7 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = Language::It;
         for i in 0..5 {
             let texture = ctx.load_texture(
                 format!("test-multi-{i}"),
@@ -2064,5 +2522,52 @@ mod tests {
             |ctx| app.update(ctx, &mut frame),
         );
         assert!(app.rows.is_empty());
+    }
+
+    #[test]
+    fn preferences_popup_renders_language_updates_and_context_menu() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = Language::En;
+        app.show_preferences = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1280.0, 860.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            labels = output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| {
+                    if let egui::Shape::Text(text) = shape.shape {
+                        Some(text.galley.job.text.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+        }
+        for expected in [
+            "App preferences",
+            "Interface language",
+            "English",
+            "Italiano",
+            "Check for updates on startup",
+            "System context menu",
+        ] {
+            assert!(
+                labels.iter().any(|l| l == expected),
+                "missing '{expected}' in {labels:?}"
+            );
+        }
     }
 }

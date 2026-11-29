@@ -3,6 +3,42 @@ use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Language {
+    It,
+    #[default]
+    #[serde(other)]
+    En,
+}
+
+impl Language {
+    pub const ALL: [Self; 2] = [Self::En, Self::It];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::It => "Italiano",
+        }
+    }
+
+    pub fn system_default() -> Self {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(val) = std::env::var(var) {
+                let lower = val.trim().to_ascii_lowercase();
+                if lower.is_empty() || lower == "c" || lower == "posix" {
+                    continue;
+                }
+                return if lower.starts_with("it") {
+                    Self::It
+                } else {
+                    Self::En
+                };
+            }
+        }
+        Self::En
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutputFormat {
     Jpeg,
@@ -93,6 +129,9 @@ pub struct Settings {
     pub resize_edge: ResizeEdge,
     pub compression: bool,
     pub quality: u8,
+    /// Evita di salvare/sostituire il file se l'output ricodificato pesa
+    /// quanto o più dell'originale.
+    pub skip_if_larger: bool,
     /// Le preferenze precedenti convertivano sempre nel formato selezionato.
     #[serde(default = "enabled")]
     pub convert_format: bool,
@@ -106,13 +145,15 @@ pub struct Settings {
     /// Opzioni del recupero da pagina web, con valori predefiniti
     /// retrocompatibili per le preferenze delle versioni precedenti.
     pub web_min_kb: u64,
+    pub web_min_width: u32,
+    pub web_min_height: u32,
     pub web_max_pages: u32,
     pub web_download_dir: Option<PathBuf>,
-    #[cfg(target_os = "macos")]
+    #[serde(default = "Language::system_default")]
+    pub language: Language,
     pub skipped_update: Option<String>,
     /// Se falso, all'avvio non viene contattata la rete per cercare
     /// aggiornamenti; resta possibile il controllo manuale dalle impostazioni.
-    #[cfg(target_os = "macos")]
     #[serde(default = "enabled")]
     pub check_updates: bool,
 }
@@ -125,17 +166,19 @@ impl Default for Settings {
             resize_edge: ResizeEdge::Long,
             compression: true,
             quality: 80,
+            skip_if_larger: false,
             convert_format: false,
             format: OutputFormat::Png,
             destination: Destination::SiblingFolder,
             suffix: "compressed".into(),
             strip_metadata: true,
             web_min_kb: 50,
+            web_min_width: 0,
+            web_min_height: 0,
             web_max_pages: 10,
             web_download_dir: None,
-            #[cfg(target_os = "macos")]
+            language: Language::system_default(),
             skipped_update: None,
-            #[cfg(target_os = "macos")]
             check_updates: true,
         }
     }
@@ -146,13 +189,18 @@ impl Settings {
         self.compression || self.convert_format || self.resize
     }
 
-    pub fn action_label(&self) -> &'static str {
-        match (self.compression, self.convert_format, self.resize) {
-            (true, true, _) => "Comprimi e converti",
-            (true, false, _) => "Comprimi immagini",
-            (false, true, _) => "Converti immagini",
-            (false, false, true) => "Ridimensiona immagini",
-            _ => "Elabora immagini",
+    pub fn action_label(&self, lang: Language) -> &'static str {
+        match (lang, self.compression, self.convert_format, self.resize) {
+            (Language::It, true, true, _) => "Comprimi e converti",
+            (Language::It, true, false, _) => "Comprimi immagini",
+            (Language::It, false, true, _) => "Converti immagini",
+            (Language::It, false, false, true) => "Ridimensiona immagini",
+            (Language::It, _, _, _) => "Elabora immagini",
+            (Language::En, true, true, _) => "Compress & convert",
+            (Language::En, true, false, _) => "Compress images",
+            (Language::En, false, true, _) => "Convert images",
+            (Language::En, false, false, true) => "Resize images",
+            (Language::En, _, _, _) => "Process images",
         }
     }
 
@@ -172,11 +220,14 @@ impl Settings {
         }
     }
 
-    pub fn output_label(&self) -> &'static str {
+    pub fn output_label(&self, lang: Language) -> &'static str {
         if self.convert_format {
             self.format.label()
         } else {
-            "Formato originale"
+            match lang {
+                Language::It => "Formato originale",
+                Language::En => "Original format",
+            }
         }
     }
 
@@ -384,6 +435,15 @@ mod tests {
             ..Default::default()
         };
         assert!(resize_only.has_operation());
-        assert_eq!(resize_only.action_label(), "Ridimensiona immagini");
+        assert_eq!(resize_only.action_label(Language::It), "Ridimensiona immagini");
+        assert_eq!(resize_only.action_label(Language::En), "Resize images");
+    }
+
+    #[test]
+    fn unknown_language_falls_back_to_english() {
+        let settings: Settings = serde_json::from_str(r#"{"language":"fr"}"#).unwrap();
+        assert_eq!(settings.language, Language::En);
+        let italian: Settings = serde_json::from_str(r#"{"language":"It"}"#).unwrap();
+        assert_eq!(italian.language, Language::It);
     }
 }

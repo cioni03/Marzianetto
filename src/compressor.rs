@@ -18,7 +18,7 @@ use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::Sender,
         Arc,
     },
@@ -30,8 +30,18 @@ pub enum CompressionEvent {
     Finished { cancelled: bool },
 }
 
+#[cfg(test)]
 pub fn run(
     sources: Vec<Source>,
+    settings: Settings,
+    tx: Sender<CompressionEvent>,
+    cancel: Arc<AtomicBool>,
+) {
+    run_indexed(sources.into_iter().enumerate().collect(), settings, tx, cancel);
+}
+
+pub fn run_indexed(
+    jobs: Vec<(usize, Source)>,
     settings: Settings,
     tx: Sender<CompressionEvent>,
     cancel: Arc<AtomicBool>,
@@ -40,17 +50,41 @@ pub fn run(
     // primo file: dopo, la cartella esisterebbe e i file successivi salirebbero
     // di numero invece di condividere la stessa cartella.
     let folders = if settings.destination == Destination::SiblingFolder {
+        let sources: Vec<&Source> = jobs.iter().map(|(_, source)| source).collect();
         plan_converted_folders(&sources)
     } else {
         HashMap::new()
     };
-    for (index, source) in sources.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            break;
-        }
-        let _ = tx.send(CompressionEvent::Started(index));
-        let result = compress_in(source, &settings, &folders).map_err(|err| format!("{err:#}"));
-        let _ = tx.send(CompressionEvent::Completed(index, result));
+    if !jobs.is_empty() {
+        let workers = std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(2)
+            .min(jobs.len())
+            .max(1);
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                let jobs = &jobs;
+                let settings = &settings;
+                let folders = &folders;
+                let cancel = &cancel;
+                let next = &next;
+                let tx = tx.clone();
+                scope.spawn(move || loop {
+                    if cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let slot = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((index, source)) = jobs.get(slot) else {
+                        break;
+                    };
+                    let _ = tx.send(CompressionEvent::Started(*index));
+                    let result =
+                        compress_in(source, settings, folders).map_err(|err| format!("{err:#}"));
+                    let _ = tx.send(CompressionEvent::Completed(*index, result));
+                });
+            }
+        });
     }
     let _ = tx.send(CompressionEvent::Finished {
         cancelled: cancel.load(Ordering::Relaxed),
@@ -97,7 +131,7 @@ fn converted_folder(root: &Path) -> Result<PathBuf> {
 
 /// Decide in anticipo la cartella di destinazione di ogni radice di
 /// importazione, così tutti i file dello stesso run condividono lo stesso numero.
-fn plan_converted_folders(sources: &[Source]) -> HashMap<PathBuf, PathBuf> {
+fn plan_converted_folders(sources: &[&Source]) -> HashMap<PathBuf, PathBuf> {
     let mut folders = HashMap::new();
     for source in sources {
         if !folders.contains_key(&source.root) {
@@ -164,9 +198,9 @@ fn image_format(format: OutputFormat) -> ImageFormat {
     }
 }
 
-/// Versione per uso diretto (test e chiamate singole): la cartella «_converted»
+/// Versione per uso diretto nei test: la cartella «_converted»
 /// viene decisa al momento, file per file.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn compress(source: &Source, settings: &Settings) -> Result<CompressionResult> {
     compress_in(source, settings, &HashMap::new())
 }
@@ -198,6 +232,16 @@ fn compress_in(
     encode(&image, format, settings, temp.as_file_mut(), &mut metadata)?;
     temp.as_file().sync_all()?;
     let output_bytes = temp.as_file().metadata()?.len();
+    if settings.skip_if_larger && output_bytes >= source.bytes {
+        // Il file temporaneo viene eliminato automaticamente al drop di `temp`.
+        return Ok(CompressionResult {
+            path: source.path.clone(),
+            input_bytes: source.bytes,
+            output_bytes: source.bytes,
+            warning: Some("Output più grande dell'originale: file originale mantenuto.".into()),
+            original_retained: true,
+        });
+    }
     check_source(source)?;
     let (path, warning) = if settings.destination == Destination::Replace && target == source.path {
         fs::set_permissions(temp.path(), fs::metadata(&source.path)?.permissions())?;
@@ -308,6 +352,20 @@ fn persist_unique(mut temp: tempfile::NamedTempFile, target: &Path) -> Result<Pa
     bail!("Troppe collisioni di nomi nella cartella di destinazione")
 }
 
+fn to_rgba_preserving_depth(image: &DynamicImage) -> DynamicImage {
+    if matches!(
+        image.color(),
+        image::ColorType::L16
+            | image::ColorType::La16
+            | image::ColorType::Rgb16
+            | image::ColorType::Rgba16
+    ) {
+        DynamicImage::ImageRgba16(image.to_rgba16())
+    } else {
+        DynamicImage::ImageRgba8(image.to_rgba8())
+    }
+}
+
 fn encode(
     image: &DynamicImage,
     format: OutputFormat,
@@ -318,20 +376,40 @@ fn encode(
     let mut writer = BufWriter::new(file);
     match format {
         OutputFormat::Jpeg => {
-            // JPEG non supporta alpha: composizione su bianco, non su nero.
-            let rgba = image.to_rgba8();
-            let rgb = image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
-                composite_on_white(*rgba.get_pixel(x, y))
-            });
             let mut encoder =
                 JpegEncoder::new_with_quality(&mut writer, settings.encoding_quality().max(1));
             metadata::apply(&mut encoder, metadata);
-            encoder.encode(
-                rgb.as_raw(),
-                rgb.width(),
-                rgb.height(),
-                image::ExtendedColorType::Rgb8,
-            )?;
+            if !image.color().has_alpha() {
+                // Percorso rapido senza allocazioni extra per immagini già opache.
+                if let Some(rgb) = image.as_rgb8() {
+                    encoder.encode(
+                        rgb.as_raw(),
+                        rgb.width(),
+                        rgb.height(),
+                        image::ExtendedColorType::Rgb8,
+                    )?;
+                } else {
+                    let rgb = image.to_rgb8();
+                    encoder.encode(
+                        rgb.as_raw(),
+                        rgb.width(),
+                        rgb.height(),
+                        image::ExtendedColorType::Rgb8,
+                    )?;
+                }
+            } else {
+                // JPEG non supporta alpha: composizione su bianco, non su nero.
+                let rgba = image.to_rgba8();
+                let rgb = image::RgbImage::from_fn(image.width(), image.height(), |x, y| {
+                    composite_on_white(*rgba.get_pixel(x, y))
+                });
+                encoder.encode(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    image::ExtendedColorType::Rgb8,
+                )?;
+            }
         }
         OutputFormat::Png => {
             let compression = if !settings.compression {
@@ -351,17 +429,7 @@ fn encode(
             let mut encoder = PngEncoder::new_with_quality(&mut writer, compression, filter);
             metadata::apply(&mut encoder, metadata);
             // PNG conserva anche i livelli di alpha a 16 bit degli originali.
-            let rgba = if matches!(
-                image.color(),
-                image::ColorType::L16
-                    | image::ColorType::La16
-                    | image::ColorType::Rgb16
-                    | image::ColorType::Rgba16
-            ) {
-                DynamicImage::ImageRgba16(image.to_rgba16())
-            } else {
-                DynamicImage::ImageRgba8(image.to_rgba8())
-            };
+            let rgba = to_rgba_preserving_depth(image);
             encoder.write_image(
                 rgba.as_bytes(),
                 rgba.width(),
@@ -406,17 +474,7 @@ fn encode(
                 .write_to(&mut writer, image_format(format))?;
         }
         OutputFormat::Tiff => {
-            let rgba = if matches!(
-                image.color(),
-                image::ColorType::L16
-                    | image::ColorType::La16
-                    | image::ColorType::Rgb16
-                    | image::ColorType::Rgba16
-            ) {
-                DynamicImage::ImageRgba16(image.to_rgba16())
-            } else {
-                DynamicImage::ImageRgba8(image.to_rgba8())
-            };
+            let rgba = to_rgba_preserving_depth(image);
             let mut encoder = image::codecs::tiff::TiffEncoder::new(&mut writer);
             metadata::apply(&mut encoder, metadata);
             encoder.write_image(
@@ -539,7 +597,7 @@ mod tests {
                 format,
                 ..Default::default()
             };
-            assert_eq!(settings.action_label(), "Converti immagini");
+            assert_eq!(settings.action_label(crate::settings::Language::It), "Converti immagini");
             let low = compress(&source, &settings).unwrap();
             settings.quality = 100;
             let high = compress(&source, &settings).unwrap();
@@ -868,8 +926,10 @@ mod tests {
             PathBuf::from("/photos/photos_converted/holiday/a.png")
         );
         // Accanto agli originali: il suffisso con «_» automatico distingue le copie.
-        let mut settings = Settings::default();
-        settings.destination = Destination::SameFolder;
+        let settings = Settings {
+            destination: Destination::SameFolder,
+            ..Default::default()
+        };
         assert_eq!(
             output_path(&source, &settings, &no_folders).unwrap(),
             PathBuf::from("/photos/holiday/a_compressed.png")
@@ -904,7 +964,7 @@ mod tests {
         first.root = root.clone();
         let mut second = fixture(dir.path());
         second.root = root.clone();
-        let folders = plan_converted_folders(&[first, second]);
+        let folders = plan_converted_folders(&[&first, &second]);
         let folder = folders.get(&root).unwrap();
         assert_eq!(folder, &root.join("photos_converted_1"));
         // Anche dopo che il primo file ha creato la cartella, il secondo
@@ -995,5 +1055,79 @@ mod tests {
         let result = compress(&source, &settings).unwrap();
         assert_eq!(result.path, source.path);
         assert!(image::open(result.path).is_ok());
+    }
+
+    #[test]
+    fn parallel_run_processes_batch_and_shares_converted_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("vacanze");
+        fs::create_dir(&root).unwrap();
+        let mut sources = Vec::new();
+        for index in 0..12 {
+            let path = root.join(format!("foto_{index}.png"));
+            image::RgbImage::from_pixel(16, 12, image::Rgb([index as u8 * 20, 80, 140]))
+                .save(&path)
+                .unwrap();
+            let meta = fs::metadata(&path).unwrap();
+            sources.push(Source {
+                path,
+                root: root.clone(),
+                bytes: meta.len(),
+                modified: meta.modified().ok(),
+                format: "Png".into(),
+                dimensions: [16, 12],
+            });
+        }
+        let settings = Settings {
+            destination: Destination::SiblingFolder,
+            convert_format: true,
+            format: OutputFormat::Jpeg,
+            ..Default::default()
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        run(sources, settings, tx, cancel);
+        let events: Vec<_> = rx.iter().collect();
+        let mut completed = Vec::new();
+        let mut finished = false;
+        for event in events {
+            match event {
+                CompressionEvent::Completed(index, result) => {
+                    completed.push((index, result.unwrap()));
+                }
+                CompressionEvent::Finished { cancelled } => {
+                    assert!(!cancelled);
+                    finished = true;
+                }
+                CompressionEvent::Started(_) => {}
+            }
+        }
+        assert!(finished);
+        assert_eq!(completed.len(), 12);
+        let expected_folder = root.join("vacanze_converted");
+        for (_, result) in &completed {
+            assert_eq!(result.path.parent(), Some(expected_folder.as_path()));
+            assert!(result.path.exists());
+        }
+    }
+
+    #[test]
+    fn skip_if_larger_keeps_original_without_writing_bloated_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = fixture(dir.path());
+        // Convertire un piccolo PNG in BMP produce un file più grande.
+        let settings = Settings {
+            destination: Destination::SameFolder,
+            convert_format: true,
+            format: OutputFormat::Bmp,
+            skip_if_larger: true,
+            ..Default::default()
+        };
+        let result = compress(&source, &settings).unwrap();
+        assert!(result.original_retained);
+        assert_eq!(result.path, source.path);
+        assert_eq!(result.output_bytes, source.bytes);
+        assert!(result.warning.unwrap().contains("più grande"));
+        assert!(!dir.path().join("test_compressed.bmp").exists());
     }
 }

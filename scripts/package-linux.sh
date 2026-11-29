@@ -11,10 +11,12 @@ fi
 cargo build --locked --release
 TOOLS="$ROOT/target/appimage-tools"
 mkdir -p "$TOOLS" "$ROOT/dist/linux"
-curl --fail --location --retry 3 \
-    https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
-    --output "$TOOLS/linuxdeploy-x86_64.AppImage"
-chmod +x "$TOOLS/linuxdeploy-x86_64.AppImage"
+if [[ ! -x "$TOOLS/linuxdeploy-x86_64.AppImage" ]]; then
+    curl --fail --location --retry 3 \
+        https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
+        --output "$TOOLS/linuxdeploy-x86_64.AppImage"
+    chmod +x "$TOOLS/linuxdeploy-x86_64.AppImage"
+fi
 
 # Una AppDir nuova evita di includere file residui delle build precedenti.
 STAGE="$(mktemp -d "$ROOT/target/appimage.XXXXXX")"

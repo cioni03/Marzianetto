@@ -157,15 +157,15 @@
       display: inline-flex;
       align-items: center;
       gap: .5rem;
-      min-height: 40px;
-      padding: .48rem .95rem;
+      min-height: 42px;
+      padding: .52rem 1.05rem;
       border: 1px solid #ff9bbb;
-      border-radius: 5px;
+      border-radius: 6px;
       background: var(--pink);
       color: var(--ink);
       box-shadow: 3px 3px 0 #7c335b;
       font-weight: 700;
-      font-size: .86rem;
+      font-size: .88rem;
       text-decoration: none;
       white-space: nowrap;
       will-change: transform;
@@ -180,7 +180,7 @@
     .download svg { width: 15px; height: 15px; transition: transform .25s; }
     .download:hover svg { transform: translateY(2px); }
 
-    /* Hero & Playground (più aria sopra/sotto, centrato e più spaziato) */
+    /* Hero & Playground */
     .hero-section {
       display: flex;
       flex-direction: column;
@@ -238,21 +238,21 @@
       justify-content: center;
       align-items: center;
       gap: 1rem;
-      margin-bottom: 1.85rem;
+      margin-bottom: 1.45rem;
     }
 
     .btn-secondary {
       display: inline-flex;
       align-items: center;
       gap: .45rem;
-      min-height: 40px;
-      padding: .48rem .95rem;
+      min-height: 42px;
+      padding: .52rem 1rem;
       border: 1px solid #575e8a;
-      border-radius: 5px;
+      border-radius: 6px;
       background: #171c38cc;
       color: var(--paper);
       font-weight: 600;
-      font-size: .86rem;
+      font-size: .88rem;
       text-decoration: none;
       box-shadow: 3px 3px 0 #090c1c;
       will-change: transform;
@@ -262,6 +262,53 @@
     .btn-secondary:hover {
       border-color: var(--sky);
       box-shadow: 6px 6px 0 #090c1c;
+    }
+
+    /* Single Unified OS Notice */
+    .os-notice {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: .55rem;
+      padding: .52rem 1rem;
+      margin-bottom: 1.75rem;
+      border-radius: 999px;
+      background: #161b38e6;
+      border: 1px solid #535c94;
+      box-shadow: 3px 3px 0 #090c1c;
+      font: 700 .74rem/1.2 var(--mono);
+      color: var(--paper);
+      cursor: default;
+      will-change: transform;
+      transition: border-color .25s;
+    }
+
+    .os-notice:hover {
+      border-color: var(--mint);
+    }
+
+    .os-notice-prefix {
+      color: var(--mint);
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      font-size: .66rem;
+    }
+
+    .os-item {
+      display: inline-flex;
+      align-items: center;
+      gap: .35rem;
+    }
+
+    .os-item svg {
+      width: 14px;
+      height: 14px;
+      color: var(--sky);
+    }
+
+    .os-sep {
+      color: #626b9e;
     }
 
     .hero-pills {
@@ -900,7 +947,7 @@
       position: relative;
       grid-column: span 12;
       margin: 0;
-      padding: 2.5rem 1.5rem;
+      padding: 2.6rem 1.5rem;
       border-radius: 12px;
       text-align: center;
       overflow: hidden;
@@ -930,8 +977,12 @@
       box-shadow: 8px 8px 0 var(--pink);
     }
 
-    .cta-banner h2 { margin: 0 0 .45rem; font-size: clamp(1.8rem, 3.8vw, 2.7rem); letter-spacing: -.06em; }
-    .cta-banner p { margin: 0 auto 1.2rem; color: var(--muted); font-size: .95rem; }
+    .cta-banner h2 { margin: 0 0 .5rem; font-size: clamp(1.8rem, 3.8vw, 2.7rem); letter-spacing: -.06em; }
+    .cta-banner p { margin: 0 auto 1.25rem; color: var(--muted); font-size: .95rem; }
+
+    .cta-banner .os-notice {
+      margin-bottom: 1.4rem;
+    }
 
     /* Footer */
     footer {
@@ -954,7 +1005,7 @@
     footer a { text-decoration: none; }
     footer a:hover { text-decoration: underline; text-underline-offset: .2em; }
 
-    /* Modals */
+    /* Lightbox Modal */
     dialog {
       width: min(440px, 100% - 28px);
       padding: 1.25rem;
@@ -976,8 +1027,6 @@
     dialog::backdrop { background: #060918e0; backdrop-filter: blur(5px); }
 
     .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .4rem; }
-    .dialog-head h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.05em; }
-    dialog p { color: var(--muted); font-size: .9rem; margin: .3rem 0 .8rem; }
 
     .close {
       width: 36px;
@@ -992,23 +1041,6 @@
     }
 
     .close:hover { border-color: var(--pink); color: var(--pink); }
-
-    .download-links { display: grid; gap: .5rem; }
-    .download-links a {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: .68rem .8rem;
-      border: 1px solid #6b5b7f;
-      border-radius: 6px;
-      background: #151229;
-      text-decoration: none;
-      font-weight: 600;
-      transition: all .2s;
-    }
-
-    .download-links a:hover { border-color: var(--pink); background: #36213d; transform: translateX(4px); }
-    .download-links small { color: var(--mint); font-family: var(--mono); }
 
     @media (max-width: 960px) {
       .nav-links { display: none; }
@@ -1052,6 +1084,9 @@
       </g>
     </symbol>
     <symbol id="spark" viewBox="0 0 16 16"><path d="M6 0h4v6h6v4h-6v6H6v-6H0V6h6z"/></symbol>
+    <symbol id="icon-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.7-.115 1.85-1.01 2.96 1.08.08 2.16-.53 2.83-1.34"/></symbol>
+    <symbol id="icon-windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.3v6.35h7.25V4.3L3 5.3zm0 13.4l7.25 1v-7.35H3v6.35zm8.1 1.12L21 21.2v-8.85h-9.9v7.47zm0-15.64v7.47H21V2.8l-9.9 1.38z"/></symbol>
+    <symbol id="icon-linux" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c-2.4 0-4.2 1.9-4.2 4.6 0 1.4.4 2.7.2 3.8-.3 1.4-1.8 2.8-2.3 4.6-.4 1.4-.1 2.9.8 3.9-.4.4-.7.9-.7 1.4 0 .9 1 1.7 2.6 1.7 1.2 0 2.1-.4 2.6-.9.6.1 1.3.1 2 0 .5.5 1.4.9 2.6.9 1.6 0 2.6-.8 2.6-1.7 0-.5-.3-1-.7-1.4.9-1 1.2-2.5.8-3.9-.5-1.8-2-3.2-2.3-4.6-.2-1.1.2-2.4.2-3.8C16.2 3.9 14.4 2 12 2zm-1.4 4.3c.5 0 .9.5.9 1.1s-.4 1.1-.9 1.1-.9-.5-.9-1.1.4-1.1.9-1.1zm2.8 0c.5 0 .9.5.9 1.1s-.4 1.1-.9 1.1-.9-.5-.9-1.1.4-1.1.9-1.1zM12 9c1.1 0 2 .6 2 1.2 0 .5-.9 1.1-2 1.1s-2-.6-2-1.1c0-.6.9-1.2 2-1.2z"/></symbol>
   </svg>
 
   <header>
@@ -1065,7 +1100,7 @@
         <a href="#interface">Interface</a>
         <a href="#features">Features</a>
       </nav>
-      <a class="download magnetic" id="download" href="https://github.com/cioni03/Marzianetto/releases/latest">
+      <a class="download magnetic" href="https://github.com/cioni03/Marzianetto/releases" target="_blank" rel="noopener">
         Free download
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
       </a>
@@ -1080,11 +1115,21 @@
       <p class="intro">Compress, convert, resize, or grab images from web pages — across whole folders in parallel. 100% local, zero uploads.</p>
 
       <div class="hero-cta-row">
-        <a class="download magnetic" id="download-hero" href="https://github.com/cioni03/Marzianetto/releases/latest">
-          Download for Desktop
+        <a class="download magnetic" href="https://github.com/cioni03/Marzianetto/releases" target="_blank" rel="noopener">
+          Download on GitHub
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
         </a>
         <a class="btn-secondary magnetic" href="#interface">See the UI ↓</a>
+      </div>
+
+      <!-- UNIFIED OS NOTICE (NON-BUTTON) -->
+      <div class="os-notice" aria-label="Available for macOS, Windows, and Linux">
+        <span class="os-notice-prefix">Available for</span>
+        <span class="os-item"><svg aria-hidden="true"><use href="#icon-apple"/></svg> macOS</span>
+        <span class="os-sep" aria-hidden="true">·</span>
+        <span class="os-item"><svg aria-hidden="true"><use href="#icon-windows"/></svg> Windows</span>
+        <span class="os-sep" aria-hidden="true">·</span>
+        <span class="os-item"><svg aria-hidden="true"><use href="#icon-linux"/></svg> Linux</span>
       </div>
 
       <div class="hero-pills" aria-label="Highlights">
@@ -1354,9 +1399,18 @@
         <!-- FINAL CTA INTEGRATED IN BENTO -->
         <div class="cta-banner" aria-labelledby="cta-end-title">
           <h2 id="cta-end-title">Lighter images, zero cloud.</h2>
-          <p>Free and open-source for macOS, Windows, and Linux.</p>
-          <a class="download magnetic" id="download-bottom" href="https://github.com/cioni03/Marzianetto/releases/latest">
-            Free download
+          <p>Free, open-source, and native on all major desktop platforms.</p>
+          <div>
+            <div class="os-notice" aria-label="Supported operating systems">
+              <span class="os-item"><svg aria-hidden="true"><use href="#icon-apple"/></svg> macOS</span>
+              <span class="os-sep" aria-hidden="true">·</span>
+              <span class="os-item"><svg aria-hidden="true"><use href="#icon-windows"/></svg> Windows</span>
+              <span class="os-sep" aria-hidden="true">·</span>
+              <span class="os-item"><svg aria-hidden="true"><use href="#icon-linux"/></svg> Linux</span>
+            </div>
+          </div>
+          <a class="download magnetic" href="https://github.com/cioni03/Marzianetto/releases" target="_blank" rel="noopener">
+            Free download on GitHub
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
           </a>
         </div>
@@ -1364,30 +1418,15 @@
     </section>
 
     <footer>
-      <div class="platforms"><strong>Free for</strong><span>macOS</span><span>Windows</span><span>Linux</span></div>
+      <div class="platforms"><strong>Native for</strong><span>macOS</span><span>·</span><span>Windows</span><span>·</span><span>Linux</span></div>
       <div class="credit">
         Made with
         <svg viewBox="0 0 16 16" role="img" aria-label="love"><path d="M8 14S1 9.6 1 5.5A3.5 3.5 0 0 1 8 4a3.5 3.5 0 0 1 7 1.5C15 9.6 8 14 8 14Z"/></svg>
         by <a href="https://glitchflowerstudio.pages.dev">glitchflowerstudio</a>
       </div>
-      <a class="github" href="https://github.com/cioni03/Marzianetto">View on GitHub ↗</a>
+      <a class="github" href="https://github.com/cioni03/Marzianetto/releases" target="_blank" rel="noopener">Releases on GitHub ↗</a>
     </footer>
   </main>
-
-  <!-- DOWNLOAD DIALOG -->
-  <dialog id="downloads" aria-labelledby="downloads-title">
-    <div class="dialog-head">
-      <h2 id="downloads-title">Choose your platform.</h2>
-      <form method="dialog"><button class="close" aria-label="Close downloads">×</button></form>
-    </div>
-    <p>Native desktop builds with local multi-core processing.</p>
-    <div class="download-links">
-      <a href="https://github.com/cioni03/Marzianetto/releases/latest/download/marzianetto-aarch64-apple-darwin.dmg">macOS · Apple Silicon <small>DMG ↗</small></a>
-      <a href="https://github.com/cioni03/Marzianetto/releases/latest/download/marzianetto-x86_64-pc-windows-msvc.zip">Windows · 64-bit <small>ZIP ↗</small></a>
-      <a href="https://github.com/cioni03/Marzianetto/releases/latest/download/marzianetto-linux-x86_64.AppImage">Linux · 64-bit <small>AppImage ↗</small></a>
-      <a href="https://github.com/cioni03/Marzianetto/releases">All releases <small>GitHub ↗</small></a>
-    </div>
-  </dialog>
 
   <!-- SCREENSHOT LIGHTBOX -->
   <dialog id="lightbox" class="lightbox" aria-label="Full resolution UI preview">
@@ -1650,20 +1689,9 @@
       });
     });
 
-    /* 5. Modals */
+    /* 5. Lightbox Modal */
     const lightbox = $("lightbox");
     $("screen-viewport").addEventListener("click", () => lightbox.showModal());
-
-    const downloads = $("downloads");
-    ["download", "download-hero", "download-bottom"].forEach(id => {
-      const btn = $(id);
-      if (!btn) return;
-      btn.addEventListener("click", event => {
-        if (typeof downloads.showModal !== "function" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        downloads.showModal();
-      });
-    });
 
     /* 6. GSAP Scroll & Hover Animations */
     (function initGSAP() {
@@ -1694,7 +1722,8 @@
         .from("h1", { y: 28, opacity: 0, duration: 0.65 }, "-=0.3")
         .from(".intro", { y: 20, opacity: 0, duration: 0.55 }, "-=0.4")
         .from(".hero-cta-row > *", { y: 18, opacity: 0, scale: 0.94, stagger: 0.08, duration: 0.5 }, "-=0.35")
-        .from(".hero-pills .pill", { y: 14, opacity: 0, scale: 0.9, stagger: 0.06, duration: 0.45 }, "-=0.3")
+        .from(".hero-section .os-notice", { y: 16, opacity: 0, scale: 0.95, duration: 0.45 }, "-=0.3")
+        .from(".hero-pills .pill", { y: 14, opacity: 0, scale: 0.9, stagger: 0.06, duration: 0.45 }, "-=0.25")
         .from(".scene", { scale: 0.94, opacity: 0, duration: 0.7, ease: "back.out(1.4)" }, "-=0.35")
         .from(".badge.original", { x: -24, opacity: 0, rotation: -16, duration: 0.5, ease: "back.out(1.7)" }, "-=0.4")
         .from(".badge.result", { x: 24, opacity: 0, rotation: 16, duration: 0.5, ease: "back.out(1.7)" }, "-=0.45")
@@ -1862,10 +1891,10 @@
         });
       });
 
-      // Pills, format chips & keyboard items hover bounce
-      document.querySelectorAll(".pill, .fmt-chip, .kbd-item").forEach(el => {
+      // OS Notice, Pills, format chips & keyboard items hover bounce
+      document.querySelectorAll(".os-notice, .pill, .fmt-chip, .kbd-item").forEach(el => {
         el.addEventListener("mouseenter", () => {
-          gsap.to(el, { y: -3, scale: 1.05, duration: 0.22, ease: "back.out(2)" });
+          gsap.to(el, { y: -3, scale: 1.04, duration: 0.22, ease: "back.out(2)" });
         });
         el.addEventListener("mouseleave", () => {
           gsap.to(el, { y: 0, scale: 1, duration: 0.3, ease: "power2.out" });

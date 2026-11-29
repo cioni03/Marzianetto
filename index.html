@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#10142b">
-  <meta name="description" content="Make images lighter, switch formats, or resize whole folders with Marzianetto. Free for Mac, Windows and Linux.">
+  <meta name="description" content="Compress, convert, resize, or grab images from web pages locally with Marzianetto. Free for macOS, Windows, and Linux.">
   <title>Marzianetto — Less weight. More space.</title>
   <script defer src="https://analytics.simoned.it/script.js" data-website-id="8dffc1ea-8aaf-4c1a-8cd7-37388d8b7e8c"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,6 +14,7 @@
     :root {
       color-scheme: dark;
       --night: #10142b;
+      --surface: #171c38;
       --ink: #12172d;
       --paper: #fff3df;
       --muted: #c1c5dd;
@@ -21,189 +22,1021 @@
       --mint: #90f4c6;
       --sky: #71d7f4;
       --sun: #ffdb72;
-      --rule: #3c405e;
+      --rule: #34395a;
       --accent: var(--pink);
       --mono: "Space Mono", ui-monospace, monospace;
       font-family: "Space Grotesk", system-ui, sans-serif;
     }
+
     *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
+    html { scroll-behavior: smooth; }
+
     body {
-      margin: 0; color: var(--paper); background: var(--night);
-      background-image: radial-gradient(ellipse at 50% 55%, #30254f 0, #171a35 42%, transparent 68%),
-                        radial-gradient(#585e801c 1px, transparent 1px);
-      background-size: 100% 100%, 24px 24px;
+      margin: 0;
+      color: var(--paper);
+      background: var(--night);
+      overflow-x: hidden;
+      line-height: 1.45;
     }
+
+    /* Scroll Progress Bar */
+    .scroll-progress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 3px;
+      width: 100%;
+      z-index: 60;
+      background: linear-gradient(90deg, var(--pink), var(--sun), var(--mint), var(--sky));
+      transform-origin: 0 50%;
+      transform: scaleX(0);
+      pointer-events: none;
+    }
+
+    #cosmos {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .nebula {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(ellipse 65% 45% at 50% 18%, #34265988 0%, transparent 70%),
+        radial-gradient(circle at 12% 52%, #ff639414 0%, transparent 45%),
+        radial-gradient(circle at 88% 72%, #71d7f414 0%, transparent 45%),
+        radial-gradient(#585e801a 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+    }
+
     button, input { font: inherit; }
     button { cursor: pointer; }
     a { color: inherit; }
-    :focus-visible { outline: 2px solid var(--sun); outline-offset: 5px; }
-    .page { min-height: 100svh; width: min(100% - 56px, 1280px); margin: auto; display: grid; grid-template-rows: auto 1fr auto; }
-    header, footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-    header { padding: 1rem 0; }
-    .wordmark { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; font-weight: 700; letter-spacing: -.06em; font-size: 1.3rem; }
-    .wordmark svg { width: 32px; height: 32px; }
-    .download {
-      display: inline-flex; align-items: center; gap: .55rem; min-height: 42px; padding: .55rem .95rem;
-      border: 1px solid #ff9bbb; border-radius: 5px; background: var(--pink); color: var(--ink);
-      box-shadow: 3px 3px 0 #7c335b; font-weight: 700; font-size: .88rem; text-decoration: none; white-space: nowrap;
-      transition: transform .2s, box-shadow .2s;
+    :focus-visible { outline: 2px solid var(--sun); outline-offset: 4px; }
+
+    .wrap {
+      position: relative;
+      z-index: 1;
+      width: min(100% - 40px, 1180px);
+      margin-inline: auto;
     }
-    .download:hover { transform: translate(-2px, -2px); box-shadow: 5px 5px 0 #7c335b; }
-    .download:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #7c335b; }
-    .download svg { width: 15px; height: 15px; }
-    main { align-self: center; padding: .55rem 0 1rem; }
-    .hero { text-align: center; }
-    .label { font: 700 .64rem/1.4 var(--mono); letter-spacing: .09em; text-transform: uppercase; }
-    .hero .label { color: var(--mint); margin: 0 0 .48rem; }
-    .hero .label::before, .hero .label::after { content: "✦"; color: var(--pink); margin-inline: .5rem; }
-    h1 { margin: 0; font-size: clamp(3rem, 7.7vw, 7.15rem); line-height: .91; letter-spacing: -.092em; }
-    h1 span { color: var(--pink); }
-    .intro { max-width: 55ch; margin: .86rem auto .35rem; color: var(--muted); font-size: clamp(.88rem, 1.45vw, 1.12rem); line-height: 1.46; }
+
+    /* Sticky Glass Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: #10142bcc;
+      border-bottom: 1px solid #34395a55;
+    }
+
+    .nav-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: .85rem 0;
+    }
+
+    .wordmark {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      text-decoration: none;
+      font-weight: 700;
+      letter-spacing: -.06em;
+      font-size: 1.3rem;
+    }
+
+    .wordmark svg {
+      width: 30px;
+      height: 30px;
+      will-change: transform;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.6rem;
+      font-size: .86rem;
+      color: var(--muted);
+    }
+
+    .nav-links a {
+      position: relative;
+      text-decoration: none;
+      transition: color .2s;
+    }
+
+    .nav-links a::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      bottom: -4px;
+      width: 100%;
+      height: 2px;
+      background: var(--pink);
+      transform: scaleX(0);
+      transform-origin: right;
+      transition: transform .25s ease;
+    }
+
+    .nav-links a:hover { color: var(--paper); }
+    .nav-links a:hover::after { transform: scaleX(1); transform-origin: left; }
+
+    .download {
+      display: inline-flex;
+      align-items: center;
+      gap: .5rem;
+      min-height: 40px;
+      padding: .48rem .95rem;
+      border: 1px solid #ff9bbb;
+      border-radius: 5px;
+      background: var(--pink);
+      color: var(--ink);
+      box-shadow: 3px 3px 0 #7c335b;
+      font-weight: 700;
+      font-size: .86rem;
+      text-decoration: none;
+      white-space: nowrap;
+      will-change: transform;
+      transition: box-shadow .2s, background .2s;
+    }
+
+    .download:hover {
+      box-shadow: 6px 6px 0 #7c335b;
+      background: #ff77a3;
+    }
+
+    .download svg { width: 15px; height: 15px; transition: transform .25s; }
+    .download:hover svg { transform: translateY(2px); }
+
+    /* Hero & Playground (più aria sopra/sotto, centrato e più spaziato) */
+    .hero-section {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: clamp(4.2rem, 8vh, 6.5rem) 0 clamp(3rem, 6vh, 4.8rem);
+      text-align: center;
+    }
+
+    .label {
+      font: 700 .66rem/1.3 var(--mono);
+      letter-spacing: .1em;
+      text-transform: uppercase;
+    }
+
+    .hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: .55rem;
+      padding: .36rem .85rem;
+      border-radius: 999px;
+      background: #1b2040cc;
+      border: 1px solid #444b75;
+      color: var(--mint);
+      margin: 0 0 1.4rem;
+      transition: border-color .25s;
+    }
+
+    .hero-kicker:hover { border-color: var(--mint); }
+    .hero-kicker span { color: var(--pink); display: inline-block; }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(2.85rem, 7.6vw, 6.8rem);
+      line-height: .93;
+      letter-spacing: -.085em;
+    }
+
+    h1 .accent-word {
+      color: var(--pink);
+      display: inline-block;
+      text-shadow: 0 0 40px #ff639444;
+    }
+
+    .intro {
+      max-width: 50ch;
+      margin: 1.5rem auto 2rem;
+      color: var(--muted);
+      font-size: clamp(.98rem, 1.5vw, 1.15rem);
+      line-height: 1.55;
+    }
+
+    .hero-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 1rem;
+      margin-bottom: 1.85rem;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: .45rem;
+      min-height: 40px;
+      padding: .48rem .95rem;
+      border: 1px solid #575e8a;
+      border-radius: 5px;
+      background: #171c38cc;
+      color: var(--paper);
+      font-weight: 600;
+      font-size: .86rem;
+      text-decoration: none;
+      box-shadow: 3px 3px 0 #090c1c;
+      will-change: transform;
+      transition: border-color .2s, box-shadow .2s;
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--sky);
+      box-shadow: 6px 6px 0 #090c1c;
+    }
+
+    .hero-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: .7rem;
+      margin-bottom: 2.6rem;
+    }
+
+    .pill {
+      font: 700 .64rem/1 var(--mono);
+      padding: .38rem .68rem;
+      border-radius: 4px;
+      background: #161b34;
+      border: 1px solid #353b61;
+      color: var(--muted);
+      cursor: default;
+      will-change: transform;
+      transition: border-color .2s, color .2s;
+    }
+
+    .pill:hover { border-color: var(--sun); color: var(--paper); }
+    .pill strong { color: var(--sun); }
+
+    /* Interactive Playground */
+    .playground {
+      width: 100%;
+      margin: .5rem auto 1.5rem;
+    }
+
     .playground[data-mode="convert"] { --accent: var(--sky); }
     .playground[data-mode="resize"] { --accent: var(--sun); }
     .playground[data-mode="extras"] { --accent: var(--mint); }
+
     .scene {
-      position: relative; display: grid; place-items: center; height: clamp(205px, 36vh, 360px);
-      width: min(100%, 880px); margin: 0 auto; isolation: isolate;
+      position: relative;
+      display: grid;
+      place-items: center;
+      height: clamp(220px, 35vh, 340px);
+      width: min(100%, 860px);
+      margin: 0 auto 1rem;
+      isolation: isolate;
     }
-    .sky-drawing { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: -1; }
-    .orbit { fill: none; stroke: #a996cf60; stroke-width: 1; stroke-dasharray: 2 6; vector-effect: non-scaling-stroke; }
+
+    .sky-drawing {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      z-index: -1;
+    }
+
+    .orbit {
+      fill: none;
+      stroke: #a996cf60;
+      stroke-width: 1.2;
+      stroke-dasharray: 3 7;
+      vector-effect: non-scaling-stroke;
+    }
+
     .sky-drawing .star { fill: var(--accent); transition: fill .3s; }
     .moon { fill: #5b4d7e; }
+
     .mascot {
-      position: absolute; z-index: 3; width: clamp(68px, 14%, 124px); aspect-ratio: 1; right: 19%; top: 12%;
-      filter: drop-shadow(5px 9px 0 #0a0d22a8); transform: rotate(10deg);
-      animation: bob 5s ease-in-out infinite;
+      position: absolute;
+      z-index: 3;
+      width: clamp(70px, 14%, 120px);
+      aspect-ratio: 1;
+      right: 18%;
+      top: 10%;
+      filter: drop-shadow(5px 9px 0 #0a0d22a8);
+      transform: rotate(10deg);
+      cursor: pointer;
+      will-change: transform;
     }
-    @keyframes bob { 50% { transform: translateY(-8px) rotate(6deg); } }
-    .postcard-stack { position: relative; width: clamp(178px, 40%, 318px); }
+
+    .postcard-stack {
+      position: relative;
+      width: clamp(180px, 39%, 310px);
+      will-change: transform;
+    }
+
     .postcard-stack::before {
-      content: ""; position: absolute; inset: 5% -3% -3% 1%; transform: rotate(11deg);
-      border: 2px solid #efaaca; border-radius: 4px; background: #a64f84;
+      content: "";
+      position: absolute;
+      inset: 5% -3% -3% 1%;
+      transform: rotate(11deg);
+      border: 2px solid #efaaca;
+      border-radius: 4px;
+      background: #a64f84;
       box-shadow: 6px 8px 0 #070a1b70;
+      transition: transform .35s ease, background .35s ease;
     }
+
+    .postcard-stack:hover::before { transform: rotate(14deg) translate(3px, 2px); }
+    .playground[data-mode="convert"] .postcard-stack::before { background: #367899; border-color: #a4e4f7; }
+    .playground[data-mode="resize"] .postcard-stack::before { background: #9c7928; border-color: #ffe9a3; }
+    .playground[data-mode="extras"] .postcard-stack::before { background: #268263; border-color: #b5f7d8; }
+
     .postcard {
-      --size: 1; --soft: 0px;
-      position: relative; display: block; margin: 0; padding: 7px 7px 0; transform: rotate(-8deg) scale(var(--size));
-      background: var(--paper); color: var(--ink); border-radius: 4px; box-shadow: 6px 8px 0 #070a1b98;
+      --size: 1;
+      --soft: 0px;
+      position: relative;
+      display: block;
+      margin: 0;
+      padding: 7px 7px 0;
+      transform: rotate(-8deg) scale(var(--size));
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 4px;
+      box-shadow: 6px 8px 0 #070a1b98;
       transition: transform .33s cubic-bezier(.19,.76,.35,1.18);
     }
+
+    .postcard-stack:hover .postcard { transform: rotate(-5deg) scale(calc(var(--size) * 1.03)); }
+
     .stamp { display: block; background: #fff; overflow: hidden; }
     .stamp svg { display: block; width: 100%; height: auto; filter: blur(var(--soft)); }
     .stamp .photo-sky { transition: opacity .25s; }
     [data-mode="convert"] .stamp { background: repeating-conic-gradient(#bac5dc 0 25%, #eff0f9 0 50%) 0 0 / 16px 16px; }
     [data-mode="convert"] .photo-sky { opacity: 0; }
     [data-mode="convert"][data-format="JPG"] .stamp { background: white; }
+
     figcaption {
-      display: flex; justify-content: space-between; gap: .35rem; padding: .38rem .12rem;
-      font: 700 clamp(.54rem, 1.1vw, .71rem)/1.2 var(--mono); white-space: nowrap;
+      display: flex;
+      justify-content: space-between;
+      gap: .35rem;
+      padding: .4rem .14rem;
+      font: 700 clamp(.56rem, 1.1vw, .72rem)/1.2 var(--mono);
+      white-space: nowrap;
     }
+
     figcaption span:last-child { color: #65435b; }
+
     .badge {
-      position: absolute; z-index: 4; min-width: 8ch; padding: .38rem .62rem; border: 1px solid currentColor; border-radius: 3px;
-      color: var(--ink); background: var(--accent); box-shadow: 4px 4px 0 #0b0e24;
-      font: 700 clamp(.59rem, 1.35vw, .98rem)/1.2 var(--mono); white-space: nowrap;
+      position: absolute;
+      z-index: 4;
+      min-width: 8ch;
+      padding: .4rem .64rem;
+      border: 1px solid currentColor;
+      border-radius: 4px;
+      color: var(--ink);
+      background: var(--accent);
+      box-shadow: 4px 4px 0 #0b0e24;
+      font: 700 clamp(.6rem, 1.3vw, .94rem)/1.2 var(--mono);
+      white-space: nowrap;
+      will-change: transform;
+      transition: background .3s;
     }
-    .badge.original { left: 16%; top: 29%; transform: rotate(-8deg); color: var(--paper); background: #282441; border-color: #8b7da8; }
-    .badge.result { right: 14%; bottom: 17%; transform: rotate(7deg); }
-    .tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: .44rem; margin: 0 auto; }
+
+    .badge.original {
+      left: 14%;
+      top: 28%;
+      transform: rotate(-8deg);
+      color: var(--paper);
+      background: #282441;
+      border-color: #8b7da8;
+    }
+
+    .badge.result {
+      right: 12%;
+      bottom: 16%;
+      transform: rotate(7deg);
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: .65rem;
+      margin: .6rem auto 0;
+    }
+
     .tabs button {
-      padding: .49rem .76rem; min-height: 40px; border: 1px solid #6a6289; background: #151930;
-      color: var(--paper); border-radius: 5px; font-size: .87rem; font-weight: 700;
+      padding: .5rem .85rem;
+      min-height: 38px;
+      border: 1px solid #5c628d;
+      background: #141830;
+      color: var(--paper);
+      border-radius: 6px;
+      font-size: .85rem;
+      font-weight: 700;
+      transition: border-color .2s, background .2s, color .2s;
     }
+
     .tabs button:hover, .choice:hover { border-color: var(--accent); }
-    .tabs button[aria-selected="true"], .choice[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--ink); }
-    .tabs b { font: 400 .67em var(--mono); margin-right: .3rem; opacity: .82; }
-    .panels { width: min(100%, 930px); min-height: 122px; margin: .73rem auto 0; border-top: 1px solid var(--rule); }
-    .panel { display: grid; grid-template-columns: 1.11fr 1fr; align-items: start; gap: 1rem 1.38rem; padding: .75rem .1rem .05rem; }
-    .panel h2 { margin: 0 0 .24rem; font-size: clamp(1.12rem, 2.6vw, 1.59rem); letter-spacing: -.05em; line-height: 1.13; }
-    .panel p { margin: 0; color: var(--muted); line-height: 1.38; font-size: clamp(.78rem, 1.35vw, .92rem); }
-    .controls { align-self: center; }
-    .controls .label { color: var(--accent); }
-    .slider { display: grid; grid-template-columns: auto minmax(30px, 1fr) auto; gap: .56rem; align-items: center; }
-    .slider output { min-width: 4ch; text-align: right; color: var(--paper); white-space: nowrap; }
-    input[type="range"] { width: 100%; height: 31px; margin: 0; accent-color: var(--accent); cursor: ew-resize; }
-    .choices { display: flex; flex-wrap: wrap; gap: .3rem; margin-bottom: .32rem; }
-    .choice {
-      padding: .25rem .44rem; min-height: 33px; border: 1px solid #6a6289; border-radius: 4px;
-      color: var(--paper); background: #221f3a; font: 700 .68rem/1.15 var(--mono);
+    .tabs button[aria-selected="true"], .choice[aria-pressed="true"] {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--ink);
+      box-shadow: 3px 3px 0 #090c1e;
     }
-    footer { display: grid; grid-template-columns: 1fr auto 1fr; border-top: 1px solid var(--rule); padding-block: .75rem; color: var(--muted); font-size: .79rem; }
-    .platforms { display: flex; flex-wrap: wrap; gap: .25rem .65rem; }
-    .credit { display: flex; align-items: center; gap: .28em; white-space: nowrap; }
-    .credit svg { width: .9em; height: .9em; fill: #fff; }
+
+    .tabs b { font: 400 .68em var(--mono); margin-right: .3rem; opacity: .82; }
+
+    .panels {
+      width: min(100%, 880px);
+      min-height: 96px;
+      margin: 1.15rem auto 0;
+      text-align: left;
+    }
+
+    .panel {
+      display: grid;
+      grid-template-columns: 1.1fr 1fr;
+      align-items: center;
+      gap: .8rem 1.4rem;
+      padding: .8rem .1rem .05rem;
+    }
+
+    .panel h2 {
+      margin: 0 0 .25rem;
+      font-size: clamp(1.1rem, 2.3vw, 1.45rem);
+      letter-spacing: -.05em;
+      line-height: 1.15;
+    }
+
+    .panel p {
+      margin: 0;
+      color: var(--muted);
+      font-size: clamp(.82rem, 1.3vw, .92rem);
+    }
+
+    .controls .label { color: var(--accent); }
+    .slider { display: grid; grid-template-columns: auto minmax(30px, 1fr) auto; gap: .55rem; align-items: center; }
+    .slider output { min-width: 4.5ch; text-align: right; color: var(--paper); white-space: nowrap; }
+    input[type="range"] { width: 100%; height: 30px; margin: 0; accent-color: var(--accent); cursor: ew-resize; }
+    .choices { display: flex; flex-wrap: wrap; gap: .38rem; margin-bottom: .32rem; }
+    .choice {
+      padding: .25rem .48rem;
+      min-height: 31px;
+      border: 1px solid #5c628d;
+      border-radius: 4px;
+      color: var(--paper);
+      background: #202546;
+      font: 700 .68rem/1.15 var(--mono);
+      transition: border-color .18s, background .18s, color .18s;
+    }
+
+    /* Sections */
+    .playground, .section {
+      scroll-margin-top: 74px;
+    }
+
+    .section {
+      padding: 4.2rem 0;
+    }
+
+    .section-head {
+      max-width: 600px;
+      margin: 0 auto 2.3rem;
+      text-align: center;
+    }
+
+    .section-head .label {
+      color: var(--mint);
+      display: inline-block;
+      margin-bottom: .45rem;
+    }
+
+    .section-head h2 {
+      margin: 0 0 .45rem;
+      font-size: clamp(1.9rem, 4.2vw, 3rem);
+      line-height: 1.02;
+      letter-spacing: -.065em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: .96rem;
+    }
+
+    /* UI Showcase */
+    .showcase-controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: .65rem;
+      margin-bottom: 1.35rem;
+    }
+
+    .view-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: .45rem;
+      padding: .5rem .9rem;
+      border-radius: 6px;
+      border: 1px solid #4e5582;
+      background: #161b36;
+      color: var(--muted);
+      font-weight: 700;
+      font-size: .84rem;
+      transition: border-color .2s, color .2s, background .2s;
+    }
+
+    .view-btn:hover { border-color: var(--paper); color: var(--paper); }
+    .view-btn .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+
+    .view-btn[aria-pressed="true"] {
+      background: var(--paper);
+      color: var(--ink);
+      border-color: var(--paper);
+      box-shadow: 4px 4px 0 var(--pink);
+    }
+
+    .window-stage {
+      position: relative;
+      max-width: 1020px;
+      margin: 0 auto;
+    }
+
+    .app-window {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      background: #0d1226;
+      border: 1px solid #565e91;
+      box-shadow: 0 28px 70px #040611dd, 8px 8px 0 #262b4d;
+      transition: box-shadow .3s ease;
+      will-change: transform;
+    }
+
+    .app-window:hover {
+      box-shadow: 0 36px 90px #040611f0, 10px 10px 0 var(--pink);
+    }
+
+    .window-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: .58rem .9rem;
+      background: linear-gradient(180deg, #1d223f 0%, #151932 100%);
+      border-bottom: 1px solid #353b61;
+    }
+
+    .traffic-lights { display: flex; gap: .42rem; }
+    .traffic-lights span { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .traffic-lights span:nth-child(1) { background: #ff5f56; }
+    .traffic-lights span:nth-child(2) { background: #ffbd2e; }
+    .traffic-lights span:nth-child(3) { background: #27c93f; }
+
+    .window-title { font: 700 .7rem/1 var(--mono); color: var(--muted); }
+    .zoom-hint {
+      font: 700 .62rem/1 var(--mono);
+      color: var(--sky);
+      background: #71d7f418;
+      border: 1px solid #71d7f444;
+      padding: .24rem .5rem;
+      border-radius: 4px;
+      transition: background .2s, border-color .2s;
+    }
+
+    .zoom-hint:hover {
+      background: #71d7f42e;
+      border-color: var(--sky);
+    }
+
+    .screen-viewport {
+      position: relative;
+      background: #0e1328;
+      cursor: zoom-in;
+      overflow: hidden;
+    }
+
+    .screen-viewport img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    /* Minimal Pulsing Hotspot Dots */
+    .hotspot {
+      position: absolute;
+      z-index: 6;
+      transform: translate(-50%, -50%);
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      display: grid;
+      place-items: center;
+    }
+
+    .hotspot::before, .hotspot::after {
+      content: "";
+      position: absolute;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .hotspot::before {
+      width: 11px;
+      height: 11px;
+      background: var(--sun);
+      border: 2px solid var(--ink);
+      box-shadow: 0 0 0 2px #ffdb7255, 0 4px 10px #00000099;
+      transition: transform .22s cubic-bezier(.34,1.56,.64,1), background .2s, box-shadow .2s;
+    }
+
+    .hotspot::after {
+      width: 11px;
+      height: 11px;
+      border: 2px solid var(--sun);
+      opacity: 0;
+      animation: dotRipple 2.4s cubic-bezier(.16,1,.3,1) infinite;
+    }
+
+    .hotspot:hover::before, .hotspot.active::before {
+      background: var(--pink);
+      transform: scale(1.28);
+      box-shadow: 0 0 0 3px #ff639466, 0 4px 14px #000000aa;
+    }
+
+    .hotspot.active::after {
+      border-color: var(--pink);
+      animation: dotRipple 1.8s cubic-bezier(.16,1,.3,1) infinite;
+    }
+
+    @keyframes dotRipple {
+      0% { transform: scale(1); opacity: .85; }
+      100% { transform: scale(2.9); opacity: 0; }
+    }
+
+    /* Floating Speech Bubble Connected to Active Hotspot */
+    .spot-bubble {
+      position: absolute;
+      z-index: 8;
+      width: min(270px, 76vw);
+      padding: .75rem .9rem;
+      border-radius: 9px;
+      background: #141934f2;
+      border: 1px solid #ff6394aa;
+      box-shadow: 0 14px 36px #040611dd, 4px 4px 0 var(--pink);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      text-align: left;
+      pointer-events: auto;
+      transition: left .28s cubic-bezier(.16,1,.3,1), top .28s cubic-bezier(.16,1,.3,1), opacity .2s ease, transform .25s cubic-bezier(.16,1,.3,1);
+    }
+
+    .spot-bubble::after {
+      content: "";
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      background: #141934;
+      border-top: 1px solid #ff6394aa;
+      border-left: 1px solid #ff6394aa;
+      transform: rotate(45deg);
+    }
+
+    .spot-bubble[data-pos="bottom"] { transform: translate(-50%, 18px); }
+    .spot-bubble[data-pos="bottom"]::after { top: -6px; left: 50%; margin-left: -5px; }
+
+    .spot-bubble[data-pos="left"] { transform: translate(calc(-100% - 18px), -50%); }
+    .spot-bubble[data-pos="left"]::after { right: -6px; top: 50%; margin-top: -5px; transform: rotate(135deg); }
+
+    .spot-bubble[data-pos="right"] { transform: translate(18px, -50%); }
+    .spot-bubble[data-pos="right"]::after { left: -6px; top: 50%; margin-top: -5px; transform: rotate(-45deg); }
+
+    .spot-bubble[data-pos="top"] { transform: translate(-50%, calc(-100% - 18px)); }
+    .spot-bubble[data-pos="top"]::after { bottom: -6px; left: 50%; margin-left: -5px; transform: rotate(-135deg); }
+
+    .spot-bubble-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: .4rem;
+      margin-bottom: .25rem;
+    }
+
+    .spot-bubble strong {
+      color: var(--sun);
+      font: 700 .68rem/1.2 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+
+    .spot-bubble p {
+      margin: 0;
+      color: var(--muted);
+      font-size: .8rem;
+      line-height: 1.38;
+    }
+
+    .spot-close {
+      background: none;
+      border: 0;
+      color: var(--muted);
+      font-size: 1rem;
+      line-height: 1;
+      padding: 0 .15rem;
+    }
+    .spot-close:hover { color: var(--pink); }
+
+    /* Pipeline Strip */
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 1.15rem;
+    }
+
+    .step-card {
+      padding: 1.15rem 1rem;
+      border-radius: 10px;
+      background: #151a34;
+      border: 1px solid #3b4169;
+      box-shadow: 3px 3px 0 #090c1c;
+      will-change: transform;
+      transition: border-color .25s, box-shadow .25s;
+    }
+
+    .step-card:hover {
+      border-color: var(--pink);
+      box-shadow: 6px 6px 0 var(--pink);
+    }
+
+    .step-num {
+      font: 700 .68rem/1 var(--mono);
+      color: var(--pink);
+      margin-bottom: .38rem;
+      display: block;
+    }
+
+    .step-card h4 { margin: 0 0 .28rem; font-size: .98rem; letter-spacing: -.03em; }
+    .step-card p { margin: 0; font-size: .81rem; color: var(--muted); line-height: 1.38; }
+
+    /* Bento Grid */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 1.5rem;
+    }
+
+    .card {
+      position: relative;
+      grid-column: span 4;
+      padding: 1.4rem;
+      border-radius: 12px;
+      background: linear-gradient(165deg, #181d3b 0%, #12162e 100%);
+      border: 1px solid #3c426b;
+      box-shadow: 4px 4px 0 #090c1c;
+      overflow: hidden;
+      will-change: transform;
+      transition: border-color .25s, box-shadow .25s;
+    }
+
+    .card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), #ffffff14, transparent 70%);
+      opacity: 0;
+      transition: opacity .3s ease;
+      pointer-events: none;
+    }
+
+    .card:hover::before { opacity: 1; }
+
+    .card:hover {
+      border-color: var(--card-accent, var(--pink));
+      box-shadow: 8px 8px 0 var(--card-accent, var(--pink));
+    }
+
+    .card.span-6 { grid-column: span 6; }
+    .card.span-12 { grid-column: span 12; }
+
+    .card-tag {
+      display: inline-block;
+      font: 700 .62rem/1 var(--mono);
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      padding: .24rem .48rem;
+      border-radius: 4px;
+      background: #242a52;
+      color: var(--card-accent, var(--mint));
+      margin-bottom: .65rem;
+    }
+
+    .card h3 { margin: 0 0 .35rem; font-size: 1.15rem; letter-spacing: -.04em; line-height: 1.2; }
+    .card p { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.42; }
+
+    .format-strip { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: .85rem; }
+    .fmt-chip {
+      font: 700 .66rem/1 var(--mono);
+      padding: .3rem .52rem;
+      border-radius: 4px;
+      background: #10142b;
+      border: 1px solid #49507d;
+      color: var(--sky);
+      cursor: default;
+      will-change: transform;
+      transition: border-color .2s;
+    }
+
+    .card:hover .fmt-chip { border-color: var(--card-accent, var(--sky)); }
+
+    .kbd-row { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .8rem; }
+    .kbd-item {
+      display: inline-flex;
+      align-items: center;
+      gap: .38rem;
+      font-size: .8rem;
+      color: var(--muted);
+      background: #10142b;
+      padding: .32rem .55rem;
+      border-radius: 5px;
+      border: 1px solid #353b61;
+      cursor: default;
+      will-change: transform;
+      transition: border-color .2s, color .2s;
+    }
+
+    .kbd-item:hover { border-color: var(--mint); color: var(--paper); }
+
+    kbd {
+      font: 700 .65rem/1 var(--mono);
+      padding: .2rem .38rem;
+      border-radius: 3px;
+      background: #252b52;
+      color: var(--paper);
+      border: 1px solid #5c6496;
+    }
+
+    /* Bottom CTA (Bento Box Tile) */
+    #features {
+      padding-bottom: 4.8rem;
+    }
+
+    .cta-banner {
+      position: relative;
+      grid-column: span 12;
+      margin: 0;
+      padding: 2.5rem 1.5rem;
+      border-radius: 12px;
+      text-align: center;
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 0%, #ff63942e 0%, transparent 65%),
+        linear-gradient(165deg, #1b2042 0%, #131730 100%);
+      border: 1px solid #63558a;
+      box-shadow: 4px 4px 0 var(--pink);
+      will-change: transform;
+      transition: box-shadow .25s ease, border-color .25s ease;
+    }
+
+    .cta-banner::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 50%), #ffffff14, transparent 70%);
+      opacity: 0;
+      transition: opacity .3s ease;
+      pointer-events: none;
+    }
+
+    .cta-banner:hover::before { opacity: 1; }
+
+    .cta-banner:hover {
+      border-color: var(--pink);
+      box-shadow: 8px 8px 0 var(--pink);
+    }
+
+    .cta-banner h2 { margin: 0 0 .45rem; font-size: clamp(1.8rem, 3.8vw, 2.7rem); letter-spacing: -.06em; }
+    .cta-banner p { margin: 0 auto 1.2rem; color: var(--muted); font-size: .95rem; }
+
+    /* Footer */
+    footer {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: .75rem;
+      border-top: 1px solid var(--rule);
+      padding: 1.3rem 0 2rem;
+      color: var(--muted);
+      font-size: .8rem;
+    }
+
+    .platforms { display: flex; flex-wrap: wrap; gap: .35rem .7rem; }
+    .credit { display: flex; align-items: center; gap: .3em; white-space: nowrap; }
+    .credit svg { width: .92em; height: .92em; fill: var(--pink); }
     .credit a { font-weight: 700; color: var(--paper); }
     .github { justify-self: end; }
     footer strong { color: var(--paper); }
-    footer a { text-decoration: none; white-space: nowrap; }
+    footer a { text-decoration: none; }
     footer a:hover { text-decoration: underline; text-underline-offset: .2em; }
+
+    /* Modals */
     dialog {
-      width: min(440px, 100% - 28px); max-height: 88dvh; padding: 1.15rem;
-      color: var(--paper); background: #211c39; border: 1px solid #a584b7;
-      border-radius: 10px; box-shadow: 5px 5px 0 var(--pink);
+      width: min(440px, 100% - 28px);
+      padding: 1.25rem;
+      color: var(--paper);
+      background: #1d1936;
+      border: 1px solid #a584b7;
+      border-radius: 12px;
+      box-shadow: 6px 6px 0 var(--pink);
     }
-    dialog::backdrop { background: #070a1bd9; backdrop-filter: blur(4px); }
-    .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-    .dialog-head h2 { margin: 0; font-size: 1.44rem; letter-spacing: -.05em; }
-    dialog p { color: var(--muted); line-height: 1.35; }
-    .close { width: 42px; height: 42px; border: 1px solid #776689; border-radius: 5px; background: transparent; color: var(--paper); font-size: 1.35rem; }
-    .download-links { display: grid; gap: .48rem; }
-    .download-links a { display: flex; justify-content: space-between; gap: .5rem; padding: .64rem; border: 1px solid #6b5b7f; border-radius: 5px; text-decoration: none; }
-    .download-links a:hover { border-color: var(--pink); background: #402845; }
-    .download-links small { color: var(--mint); }
-    @media (min-width: 701px) and (max-height: 780px) {
-      h1 { font-size: clamp(2.95rem, 6.8vw, 6.4rem); }
-      .scene { height: clamp(190px, 32vh, 260px); }
-      .postcard-stack { width: clamp(178px, 39%, 278px); }
-      .panels { min-height: 111px; }
+
+    dialog.lightbox {
+      width: min(1220px, 100% - 24px);
+      padding: .7rem;
+      background: #0d1226;
+      border-color: #626ba3;
     }
+
+    dialog.lightbox img { display: block; width: 100%; height: auto; border-radius: 6px; }
+    dialog::backdrop { background: #060918e0; backdrop-filter: blur(5px); }
+
+    .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .4rem; }
+    .dialog-head h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.05em; }
+    dialog p { color: var(--muted); font-size: .9rem; margin: .3rem 0 .8rem; }
+
+    .close {
+      width: 36px;
+      height: 36px;
+      border: 1px solid #776689;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--paper);
+      font-size: 1.25rem;
+      display: grid;
+      place-items: center;
+    }
+
+    .close:hover { border-color: var(--pink); color: var(--pink); }
+
+    .download-links { display: grid; gap: .5rem; }
+    .download-links a {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: .68rem .8rem;
+      border: 1px solid #6b5b7f;
+      border-radius: 6px;
+      background: #151229;
+      text-decoration: none;
+      font-weight: 600;
+      transition: all .2s;
+    }
+
+    .download-links a:hover { border-color: var(--pink); background: #36213d; transform: translateX(4px); }
+    .download-links small { color: var(--mint); font-family: var(--mono); }
+
+    @media (max-width: 960px) {
+      .nav-links { display: none; }
+      .card { grid-column: span 6; }
+      .pipeline-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
     @media (max-width: 700px) {
-      .page { width: min(100% - 28px, 570px); }
-      header { padding: .58rem 0; }
-      .wordmark { font-size: 1.13rem; }
-      .wordmark svg { width: 24px; height: 24px; }
-      .download { min-height: 37px; padding: .44rem .59rem; font-size: .78rem; }
-      .download svg { width: 13px; height: 13px; }
-      main { padding: .35rem 0 .65rem; }
-      h1 { font-size: clamp(2.53rem, 12vw, 5.3rem); }
-      h1 span { display: block; }
-      .intro { max-width: 39ch; margin: .56rem auto .15rem; }
-      .scene { height: clamp(155px, 28svh, 246px); }
-      .postcard-stack { width: clamp(152px, 49%, 240px); }
-      .mascot { width: clamp(55px, 17%, 93px); right: 13%; top: 13%; }
-      .badge.original { left: 4%; top: 23%; }
-      .badge.result { right: 3%; bottom: 16%; }
-      .tabs { gap: .3rem; }
-      .tabs button { min-height: 37px; padding: .38rem .49rem; font-size: .75rem; }
-      .tabs b { display: none; }
-      .panels { min-height: 140px; margin: .5rem auto 0; }
-      .panel { grid-template-columns: 1fr; gap: .44rem; padding-top: .43rem; }
-      footer { font-size: .68rem; padding-block: .45rem; }
-      .platforms { gap: .2rem .42rem; }
-    }
-    @media (max-width: 430px) and (max-height: 710px) {
-      h1 { font-size: clamp(2.35rem, 10.5vw, 4.25rem); }
-      .scene { height: clamp(145px, 25svh, 190px); }
-      .panels { min-height: 123px; }
-    }
-    @media (max-width: 490px) {
-      footer { grid-template-columns: 1fr auto; gap: .25rem .5rem; }
+      .wrap { width: min(100% - 26px, 600px); }
+      .hero-section { padding: 3rem 0 2.2rem; }
+      .panel { grid-template-columns: 1fr; }
+      .bento { gap: 1.15rem; }
+      .card, .card.span-6, .card.span-12, .cta-banner { grid-column: span 12; }
+      .pipeline-grid { grid-template-columns: 1fr; }
+      .badge.original { left: 2%; top: 20%; }
+      .badge.result { right: 2%; bottom: 14%; }
+      .spot-bubble { position: static; width: 100%; transform: none !important; margin-top: .65rem; }
+      .spot-bubble::after { display: none; }
+      footer { grid-template-columns: 1fr auto; }
       .credit { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
-    }
-    @media (max-width: 350px) {
-      .page { width: calc(100% - 20px); }
-      .tabs button { padding-inline: .35rem; font-size: .69rem; }
-      .badge { padding-inline: .37rem; }
-      .badge.original { left: 1%; }
-      .badge.result { right: 1%; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      *, *::before, *::after { animation: none !important; transition: none !important; }
     }
   </style>
 </head>
 <body>
+  <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+  <canvas id="cosmos" aria-hidden="true"></canvas>
+  <div class="nebula" aria-hidden="true"></div>
+
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
     <symbol id="alien" viewBox="0 0 36 36">
       <g shape-rendering="crispEdges">
@@ -220,36 +1053,64 @@
     </symbol>
     <symbol id="spark" viewBox="0 0 16 16"><path d="M6 0h4v6h6v4h-6v6H6v-6H0V6h6z"/></symbol>
   </svg>
-  <div class="page">
-    <header>
-      <a class="wordmark" href="./"><svg aria-hidden="true"><use href="#alien"/></svg>marzianetto</a>
-      <a class="download" id="download" href="https://github.com/cioni03/Marzianetto/releases/latest">
-        Free download
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+
+  <header>
+    <div class="wrap nav-bar">
+      <a class="wordmark" href="#top">
+        <svg aria-hidden="true"><use href="#alien"/></svg>
+        marzianetto
       </a>
-    </header>
-    <main>
-      <section class="hero" aria-labelledby="title">
-        <p class="label">A tiny alien for your images</p>
-        <h1 id="title">Less weight. <span>More space.</span></h1>
-        <p class="intro">Compress, convert, or resize a single image or a whole folder. No uploads. Just you, your pictures, and a little pixel alien.</p>
-      </section>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#playground">Playground</a>
+        <a href="#interface">Interface</a>
+        <a href="#features">Features</a>
+      </nav>
+      <a class="download magnetic" id="download" href="https://github.com/cioni03/Marzianetto/releases/latest">
+        Free download
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+      </a>
+    </div>
+  </header>
+
+  <main id="top" class="wrap">
+    <!-- HERO -->
+    <section class="hero-section" aria-labelledby="title">
+      <p class="label hero-kicker"><span class="kicker-star">✦</span> A tiny alien for your images <span class="kicker-star">✦</span></p>
+      <h1 id="title">Less weight. <span class="accent-word">More space.</span></h1>
+      <p class="intro">Compress, convert, resize, or grab images from web pages — across whole folders in parallel. 100% local, zero uploads.</p>
+
+      <div class="hero-cta-row">
+        <a class="download magnetic" id="download-hero" href="https://github.com/cioni03/Marzianetto/releases/latest">
+          Download for Desktop
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+        </a>
+        <a class="btn-secondary magnetic" href="#interface">See the UI ↓</a>
+      </div>
+
+      <div class="hero-pills" aria-label="Highlights">
+        <span class="pill"><strong>7</strong> Formats</span>
+        <span class="pill"><strong>+ From web</strong> URL Scraper</span>
+        <span class="pill"><strong>Multi-core</strong> Parallel CPU</span>
+        <span class="pill"><strong>EXIF / GPS</strong> Auto-Strip</span>
+      </div>
+
+      <!-- INTERACTIVE PLAYGROUND -->
       <section class="playground" id="playground" data-mode="compress" data-format="WebP" aria-label="Interactive image playground">
         <div class="scene">
           <svg class="sky-drawing" viewBox="0 0 840 320" preserveAspectRatio="none" aria-hidden="true">
-            <ellipse class="orbit" cx="420" cy="163" rx="355" ry="94" transform="rotate(-10 420 163)"/>
-            <ellipse class="orbit" cx="420" cy="165" rx="290" ry="85" transform="rotate(13 420 165)" opacity=".52"/>
+            <ellipse class="orbit orbit-1" cx="420" cy="163" rx="355" ry="94" transform="rotate(-10 420 163)"/>
+            <ellipse class="orbit orbit-2" cx="420" cy="165" rx="290" ry="85" transform="rotate(13 420 165)" opacity=".52"/>
             <path class="moon" d="M135 147h22v6h6v21h-6v6h-22v-6h-7v-21h7z"/>
             <path fill="#a283ad" d="M138 149h13v4h-13zm-5 5h4v13h-4z"/>
             <path fill="#a181ae" d="M680 99h8v8h-8zM212 240h5v5h-5zM715 234h5v5h-5z"/>
-            <use href="#spark" class="star" x="203" y="64" width="18" height="18"/>
-            <use href="#spark" fill="#ffdb72" x="687" y="185" width="22" height="22"/>
-            <use href="#spark" fill="#90f4c6" x="75" y="213" width="11" height="11"/>
-            <use href="#spark" fill="#fff3df" x="565" y="268" width="9" height="9"/>
-            <use href="#spark" class="star" x="753" y="113" width="11" height="11"/>
+            <use href="#spark" class="star twink" x="203" y="64" width="18" height="18"/>
+            <use href="#spark" class="twink" fill="#ffdb72" x="687" y="185" width="22" height="22"/>
+            <use href="#spark" class="twink" fill="#90f4c6" x="75" y="213" width="11" height="11"/>
+            <use href="#spark" class="twink" fill="#fff3df" x="565" y="268" width="9" height="9"/>
+            <use href="#spark" class="star twink" x="753" y="113" width="11" height="11"/>
             <path fill="#fff3df" d="M170 111h3v3h-3zM653 249h3v3h-3zM110 240h3v3h-3zM726 89h3v3h-3zM265 66h4v4h-4zM577 51h3v3h-3z"/>
           </svg>
-          <svg class="mascot" aria-hidden="true"><use href="#alien"/></svg>
+          <svg class="mascot" id="mascot-btn" aria-hidden="true"><use href="#alien"/></svg>
           <div class="postcard-stack" aria-hidden="true">
             <figure class="postcard" id="postcard">
               <div class="stamp">
@@ -276,31 +1137,33 @@
           <span class="badge original" id="original">2.40 MB before</span>
           <span class="badge result" id="result">65% lighter</span>
         </div>
+
         <div class="tabs" role="tablist" aria-label="Try a feature">
           <button type="button" id="tab-compress" role="tab" aria-selected="true" aria-controls="compress" data-mode="compress"><b aria-hidden="true">01</b> Compress</button>
           <button type="button" id="tab-convert" role="tab" aria-selected="false" aria-controls="convert" tabindex="-1" data-mode="convert"><b aria-hidden="true">02</b> Convert</button>
           <button type="button" id="tab-resize" role="tab" aria-selected="false" aria-controls="resize" tabindex="-1" data-mode="resize"><b aria-hidden="true">03</b> Resize</button>
-          <button type="button" id="tab-extras" role="tab" aria-selected="false" aria-controls="extras" tabindex="-1" data-mode="extras"><b aria-hidden="true">04</b> Explore</button>
+          <button type="button" id="tab-extras" role="tab" aria-selected="false" aria-controls="extras" tabindex="-1" data-mode="extras"><b aria-hidden="true">04</b> Web &amp; Batch</button>
         </div>
+
         <div class="panels">
           <section class="panel" id="compress" role="tabpanel" aria-labelledby="tab-compress">
             <div>
-              <h2>Make room for more shots.</h2>
-              <p>Choose how much detail to keep and compare sizes before and after. Keep the original format or change it at the same time.</p>
+              <h2>Lighter files, zero bloat.</h2>
+              <p>Dial in quality 1–100 and skip files if the output ends up larger than the original.</p>
             </div>
             <div class="controls">
               <div class="slider"><label class="label" for="quality">Quality</label><input type="range" id="quality" min="10" max="100" value="70"><output class="label" id="quality-value" for="quality">70%</output></div>
-              <p>Try the slider. This sample shows an illustrative result.</p>
             </div>
           </section>
+
           <section class="panel" id="convert" role="tabpanel" aria-labelledby="tab-convert" hidden>
             <div>
-              <h2>Give your image a new format.</h2>
-              <p>Convert with or without extra compression. Marzianetto keeps transparency wherever the format allows it.</p>
+              <h2>Switch formats freely.</h2>
+              <p>Convert with or without compression. Preserves transparency (including 16-bit alpha) or composites on white.</p>
             </div>
             <div class="controls">
               <div id="formats" class="choices" role="group" aria-label="File format">
-                <button class="choice" type="button" data-value="JPG" aria-pressed="false">JPG</button>
+                <button class="choice" type="button" data-value="JPG" aria-pressed="false">JPEG</button>
                 <button class="choice" type="button" data-value="PNG" aria-pressed="false">PNG</button>
                 <button class="choice" type="button" data-value="WebP" aria-pressed="true">WebP</button>
                 <button class="choice" type="button" data-value="AVIF" aria-pressed="false">AVIF</button>
@@ -308,34 +1171,198 @@
                 <button class="choice" type="button" data-value="TIFF" aria-pressed="false">TIFF</button>
                 <button class="choice" type="button" data-value="GIF" aria-pressed="false">GIF</button>
               </div>
-              <p id="format-note" aria-live="polite">WebP keeps the transparent background.</p>
+              <p id="format-note" aria-live="polite">WebP preserves transparency with dramatic size savings.</p>
             </div>
           </section>
+
           <section class="panel" id="resize" role="tabpanel" aria-labelledby="tab-resize" hidden>
             <div>
-              <h2>Smaller dimensions, same shape.</h2>
-              <p>Set a size limit for the long or short side. Resize on its own or alongside other changes, without stretching or enlarging your photos.</p>
+              <h2>Smaller dimensions, exact ratio.</h2>
+              <p>Cap the long or short edge in pixels. Never upscales small images.</p>
             </div>
-            <div class="controls slider"><label class="label" for="size">Long side</label><input type="range" id="size" min="480" max="2400" step="120" value="1440"><output class="label" id="size-value" for="size">1,440 px</output></div>
+            <div class="controls slider"><label class="label" for="size">Long edge</label><input type="range" id="size" min="480" max="2400" step="120" value="1440"><output class="label" id="size-value" for="size">1,440 px</output></div>
           </section>
+
           <section class="panel" id="extras" role="tabpanel" aria-labelledby="tab-extras" hidden>
             <div>
-              <h2>A little more up its sleeve.</h2>
-              <p id="extras-note" aria-live="polite">Drop in files or whole folders, including subfolders. Preview images, follow or stop the work, and review results. You can also start from your file manager.</p>
+              <h2 id="extras-title">Fetch images from any URL.</h2>
+              <p id="extras-note" aria-live="polite">Crawl a single page or entire site and filter by minimum KiB and pixel resolution.</p>
             </div>
             <div class="controls">
               <div id="topics" class="choices" role="group" aria-label="More features">
-                <button class="choice" type="button" data-value="batch" aria-pressed="true">Batch work</button>
-                <button class="choice" type="button" data-value="privacy" aria-pressed="false">Privacy</button>
-                <button class="choice" type="button" data-value="save" aria-pressed="false">Saving</button>
-                <button class="choice" type="button" data-value="updates" aria-pressed="false">Updates</button>
+                <button class="choice" type="button" data-value="web" aria-pressed="true">+ From web</button>
+                <button class="choice" type="button" data-value="batch" aria-pressed="false">Batch CPU</button>
+                <button class="choice" type="button" data-value="privacy" aria-pressed="false">Privacy EXIF</button>
+                <button class="choice" type="button" data-value="save" aria-pressed="false">Safe Output</button>
               </div>
             </div>
           </section>
-          <noscript><p>Marzianetto compresses, converts, and resizes images locally. Add files or folders, choose where to save them, and keep the originals unless you confirm replacement. Enable JavaScript to try the interactive sample.</p></noscript>
         </div>
       </section>
-    </main>
+    </section>
+
+    <!-- REAL APP UI SHOWCASE -->
+    <section class="section" id="interface" aria-labelledby="ui-heading">
+      <div class="section-head">
+        <span class="label">✦ Inside the App ✦</span>
+        <h2 id="ui-heading">Clean, dark, built for speed.</h2>
+        <p>Toggle between the batch queue and dropzone. Click any pin to inspect.</p>
+      </div>
+
+      <div class="showcase-controls" role="group" aria-label="Screenshot view">
+        <button type="button" class="view-btn" id="btn-view-queue" aria-pressed="true">
+          <span class="dot"></span>
+          Batch Queue &amp; Inspector
+        </button>
+        <button type="button" class="view-btn" id="btn-view-empty" aria-pressed="false">
+          <span class="dot"></span>
+          Dropzone &amp; Web Fetcher
+        </button>
+      </div>
+
+      <div class="window-stage">
+        <div class="app-window" id="tilt-window">
+          <div class="window-chrome">
+            <div class="traffic-lights" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="window-title">marzianetto</div>
+            <span class="zoom-hint">Click to zoom ⤢</span>
+          </div>
+          <div class="screen-viewport" id="screen-viewport">
+            <img id="app-screenshot" src="./screen1.png" alt="Marzianetto desktop interface showing loaded image queue, thumbnail preview, format conversion, compression slider, resize controls and destination settings">
+
+            <!-- Hotspots for Queue View (./screen1.png) -->
+            <button type="button" class="hotspot active" data-view="queue" data-spot="0" data-pos="bottom" style="top: 4%; left: 28%;" aria-label="Import and From web"></button>
+            <button type="button" class="hotspot" data-view="queue" data-spot="1" data-pos="bottom" style="top: 9%; left: 72%;" aria-label="Filter and Sort"></button>
+            <button type="button" class="hotspot" data-view="queue" data-spot="2" data-pos="right" style="top: 20%; left: 6%;" aria-label="Hover Thumbnail Preview"></button>
+            <button type="button" class="hotspot" data-view="queue" data-spot="3" data-pos="left" style="top: 35%; left: 85%;" aria-label="Independent Modular Steps"></button>
+            <button type="button" class="hotspot" data-view="queue" data-spot="4" data-pos="left" style="top: 73%; left: 85%;" aria-label="Destination and Suffix"></button>
+
+            <!-- Hotspots for Empty View (./screen2.png) -->
+            <button type="button" class="hotspot" data-view="empty" data-spot="5" data-pos="right" style="top: 46%; left: 46%;" aria-label="Drag and Drop Folders" hidden></button>
+            <button type="button" class="hotspot" data-view="empty" data-spot="6" data-pos="right" style="top: 52%; left: 46%;" aria-label="Fetch from Web" hidden></button>
+            <button type="button" class="hotspot" data-view="empty" data-spot="7" data-pos="left" style="top: 89%; left: 85%;" aria-label="Auto Metadata Removal" hidden></button>
+
+            <!-- Connected Speech Bubble -->
+            <div class="spot-bubble" id="spot-bubble" data-pos="bottom" style="top: 4%; left: 28%;" role="status" aria-live="polite">
+              <div class="spot-bubble-head">
+                <strong id="spot-title">Import &amp; + From web</strong>
+                <button type="button" class="spot-close" id="spot-close" aria-label="Hide tooltip">×</button>
+              </div>
+              <p id="spot-desc">Add images, folders (with optional subfolders), or grab images directly from web pages.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MODULAR 5-STEP PIPELINE -->
+    <section class="section" id="pipeline" aria-labelledby="pipe-heading">
+      <div class="section-head">
+        <span class="label">✦ Modular Sidebar ✦</span>
+        <h2 id="pipe-heading">Toggle only what you need.</h2>
+        <p>Inactive operations hide their controls automatically.</p>
+      </div>
+
+      <div class="pipeline-grid">
+        <article class="step-card">
+          <span class="step-num">01 / CONVERT</span>
+          <h4>Format</h4>
+          <p>Keep original or export to JPEG, PNG, WebP, AVIF, BMP, TIFF, or GIF.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">02 / COMPRESS</span>
+          <h4>Quality</h4>
+          <p>Adjust 1–100 and skip files if compressed output is larger.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">03 / RESIZE</span>
+          <h4>Dimensions</h4>
+          <p>Cap long or short edge in pixels while keeping aspect ratio.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">04 / OUTPUT</span>
+          <h4>Destination</h4>
+          <p>Save copies with suffix, separate folder, or replace after confirmation.</p>
+        </article>
+        <article class="step-card">
+          <span class="step-num">05 / PRIVACY</span>
+          <h4>Clean Metadata</h4>
+          <p>Strips EXIF, GPS, and ICC color profiles by default.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- BENTO FEATURES GRID + INTEGRATED CTA -->
+    <section class="section" id="features" aria-labelledby="feat-heading">
+      <div class="section-head">
+        <span class="label">✦ Capabilities ✦</span>
+        <h2 id="feat-heading">Fast, local, zero-nonsense.</h2>
+      </div>
+
+      <div class="bento">
+        <article class="card span-6" style="--card-accent: var(--sky);">
+          <span class="card-tag">+ From web</span>
+          <h3>Extract images from pages or entire sites</h3>
+          <p>Crawl any URL and filter found images by minimum file size (KiB) and minimum pixel width or height.</p>
+          <div class="format-strip">
+            <span class="fmt-chip">Min KiB</span>
+            <span class="fmt-chip">Min Width / Height (px)</span>
+            <span class="fmt-chip">Page or Full Site</span>
+          </div>
+        </article>
+
+        <article class="card span-6" style="--card-accent: var(--pink);">
+          <span class="card-tag">Multi-Core Engine</span>
+          <h3>Parallel decoding &amp; batch processing</h3>
+          <p>Drop folders (with or without subfolders) for parallel thumbnail generation, live ETA, and per-file savings.</p>
+          <div class="format-strip">
+            <span class="fmt-chip">All CPU Cores</span>
+            <span class="fmt-chip">Live ETA</span>
+            <span class="fmt-chip">Before / After Compare</span>
+          </div>
+        </article>
+
+        <article class="card span-4" style="--card-accent: var(--mint);">
+          <span class="card-tag">Alpha Channel</span>
+          <h3>Smart transparency &amp; 16-bit</h3>
+          <p>Preserves transparency where supported (including 16-bit PNG/TIFF) or composites on white automatically.</p>
+        </article>
+
+        <article class="card span-4" style="--card-accent: var(--sun);">
+          <span class="card-tag">Queue Control</span>
+          <h3>Filter, sort &amp; cherry-pick</h3>
+          <p>Filter by name or format, sort by size or savings, and run only selected rows.</p>
+        </article>
+
+        <article class="card span-4" style="--card-accent: var(--sky);">
+          <span class="card-tag">Desktop Native</span>
+          <h3>Context menu &amp; Preferences</h3>
+          <p>Add system context menu actions, switch English / Italiano UI, and auto-save settings.</p>
+        </article>
+
+        <article class="card span-12" style="--card-accent: var(--mint);">
+          <span class="card-tag">Shortcuts</span>
+          <h3>Keyboard-first workflow</h3>
+          <div class="kbd-row">
+            <span class="kbd-item"><kbd>⌘ / Ctrl</kbd> + <kbd>A</kbd> Select all</span>
+            <span class="kbd-item"><kbd>⌘ / Ctrl</kbd> + <kbd>Enter</kbd> Run batch</span>
+            <span class="kbd-item"><kbd>Delete</kbd> / <kbd>Backspace</kbd> Remove</span>
+            <span class="kbd-item"><kbd>Esc</kbd> Cancel / Close</span>
+          </div>
+        </article>
+
+        <!-- FINAL CTA INTEGRATED IN BENTO -->
+        <div class="cta-banner" aria-labelledby="cta-end-title">
+          <h2 id="cta-end-title">Lighter images, zero cloud.</h2>
+          <p>Free and open-source for macOS, Windows, and Linux.</p>
+          <a class="download magnetic" id="download-bottom" href="https://github.com/cioni03/Marzianetto/releases/latest">
+            Free download
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+          </a>
+        </div>
+      </div>
+    </section>
+
     <footer>
       <div class="platforms"><strong>Free for</strong><span>macOS</span><span>Windows</span><span>Linux</span></div>
       <div class="credit">
@@ -345,13 +1372,15 @@
       </div>
       <a class="github" href="https://github.com/cioni03/Marzianetto">View on GitHub ↗</a>
     </footer>
-  </div>
+  </main>
+
+  <!-- DOWNLOAD DIALOG -->
   <dialog id="downloads" aria-labelledby="downloads-title">
     <div class="dialog-head">
-      <h2 id="downloads-title">Choose your computer.</h2>
+      <h2 id="downloads-title">Choose your platform.</h2>
       <form method="dialog"><button class="close" aria-label="Close downloads">×</button></form>
     </div>
-    <p>The playground works on your phone. Marzianetto itself is a desktop app.</p>
+    <p>Native desktop builds with local multi-core processing.</p>
     <div class="download-links">
       <a href="https://github.com/cioni03/Marzianetto/releases/latest/download/marzianetto-aarch64-apple-darwin.dmg">macOS · Apple Silicon <small>DMG ↗</small></a>
       <a href="https://github.com/cioni03/Marzianetto/releases/latest/download/marzianetto-x86_64-pc-windows-msvc.zip">Windows · 64-bit <small>ZIP ↗</small></a>
@@ -359,29 +1388,91 @@
       <a href="https://github.com/cioni03/Marzianetto/releases">All releases <small>GitHub ↗</small></a>
     </div>
   </dialog>
+
+  <!-- SCREENSHOT LIGHTBOX -->
+  <dialog id="lightbox" class="lightbox" aria-label="Full resolution UI preview">
+    <div class="dialog-head" style="padding: .2rem .35rem .45rem;">
+      <span class="window-title">Marzianetto UI — Full View</span>
+      <form method="dialog"><button class="close" aria-label="Close preview">×</button></form>
+    </div>
+    <img id="lightbox-img" src="./screen1.png" alt="Full resolution preview of Marzianetto interface">
+  </dialog>
+
+  <!-- GSAP + ScrollTrigger CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+
   <script>
     const $ = id => document.getElementById(id);
+
+    /* 1. Interactive Starfield */
+    (function initCosmos() {
+      const canvas = $("cosmos");
+      const ctx = canvas.getContext("2d");
+      if (!ctx || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      let w, h, stars = [], pointer = { x: -999, y: -999 };
+      const colors = ["#fff3df", "#ff6394", "#90f4c6", "#71d7f4", "#ffdb72"];
+
+      function resize() {
+        w = canvas.width = window.innerWidth;
+        h = canvas.height = window.innerHeight;
+        const count = Math.min(115, Math.floor((w * h) / 13500));
+        stars = Array.from({ length: count }, () => ({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: Math.random() * 1.6 + 0.5,
+          vx: (Math.random() - 0.5) * 0.14,
+          vy: (Math.random() - 0.5) * 0.14,
+          phase: Math.random() * Math.PI * 2,
+          color: colors[Math.floor(Math.random() * colors.length)]
+        }));
+      }
+
+      window.addEventListener("resize", resize);
+      window.addEventListener("pointermove", e => { pointer.x = e.clientX; pointer.y = e.clientY; }, { passive: true });
+      resize();
+
+      function tick(t) {
+        ctx.clearRect(0, 0, w, h);
+        for (const s of stars) {
+          s.x = (s.x + s.vx + w) % w;
+          s.y = (s.y + s.vy + h) % h;
+          const dist = Math.hypot(s.x - pointer.x, s.y - pointer.y);
+          const boost = dist < 140 ? (1 - dist / 140) * 2.0 : 0;
+          const alpha = 0.35 + 0.45 * Math.sin(t * 0.002 + s.phase);
+          ctx.globalAlpha = Math.min(1, alpha + boost * 0.3);
+          ctx.fillStyle = s.color;
+          ctx.fillRect(Math.round(s.x), Math.round(s.y), Math.ceil(s.r + boost), Math.ceil(s.r + boost));
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+
+    /* 2. Interactive Playground */
     const playground = $("playground");
     const postcard = $("postcard");
     const tabs = [...playground.querySelectorAll("[role=tab]")];
     const integer = new Intl.NumberFormat("en");
     const decimal = new Intl.NumberFormat("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
     const formats = {
-      JPG: "JPG cannot store transparency. The background turns white automatically.",
-      PNG: "PNG keeps transparency and crisp details, which is useful for icons and logos.",
-      WebP: "WebP keeps the transparent background.",
-      AVIF: "AVIF keeps transparent backgrounds and is designed for the web.",
-      BMP: "BMP can keep transparency, but files may be larger.",
-      TIFF: "TIFF keeps transparency. Only the first page of a multi-page TIFF is used.",
-      GIF: "GIF keeps fully transparent areas. Soft edges go on white. Only the first frame of an animated GIF is used."
+      JPG: "Composites transparency on white automatically.",
+      PNG: "Keeps transparency (including 16-bit alpha) and crisp edges.",
+      WebP: "Preserves transparency with dramatic size savings.",
+      AVIF: "Modern web format; transparent AVIF uses quality 100.",
+      BMP: "Uncompressed bitmap with transparency support.",
+      TIFF: "Preserves 16-bit alpha (page 1 for multi-page TIFFs).",
+      GIF: "Keeps binary transparency; partial alpha composites on white."
     };
+
     const topics = {
-      batch: ["Work in batches", "Drop in files or whole folders, including subfolders. Preview images, follow or stop the work, and review results. You can also start from your file manager."],
-      privacy: ["On your device", "Your images never leave your computer. You can also remove details such as where a photo was taken or which camera took it."],
-      save: ["Keep the originals", "Save copies alongside the originals or in a separate folder. The originals stay untouched unless you choose and confirm replacement."],
-      updates: ["Updates on Mac", "On macOS, Marzianetto checks for a new version at launch. Choose to update and reopen the app or skip that particular release."]
+      web: ["+ From web", "Fetch images from any URL.", "Crawl a single page or entire site and filter by minimum KiB and pixel resolution."],
+      batch: ["CPU Parallel", "Multi-core batch engine.", "Parallel thumbnail decoding, column sorting, row selection, and live ETA."],
+      privacy: ["EXIF Stripped", "Privacy enabled by default.", "Strips EXIF, GPS location, camera details, and ICC profiles automatically."],
+      save: ["Safe Output", "Keep originals untouched.", "Save beside originals with a custom suffix, in a separate folder, or replace after confirmation."]
     };
-    let topic = "batch";
+    let topic = "web";
 
     function render() {
       let extension = "jpg", note = "2.40 MB", before = "Sample image", result, size = 1, blur = 0;
@@ -393,13 +1484,13 @@
           before = "2.40 MB before";
           note = decimal.format(2.4 * fraction) + " MB";
           result = Math.round((1 - fraction) * 100) + "% lighter";
-          blur = (100 - quality) / 105;
+          blur = (100 - quality) / 115;
           break;
         }
         case "convert": {
           const format = playground.dataset.format;
           before = "Original: PNG";
-          result = format === "JPG" ? "White background" : "Transparency kept";
+          result = format === "JPG" ? "White background" : "Alpha kept";
           extension = format.toLowerCase();
           note = format;
           $("format-note").textContent = formats[format];
@@ -409,14 +1500,15 @@
           const width = Number($("size").value);
           before = "2,400 px before";
           note = integer.format(width) + " × " + integer.format(width * 9 / 16);
-          result = integer.format(width) + " px wide";
+          result = integer.format(width) + " px edge";
           $("size-value").textContent = integer.format(width) + " px";
-          size = .44 + .56 * width / 2400;
+          size = .46 + .54 * width / 2400;
           break;
         }
         default:
           result = topics[topic][0];
-          $("extras-note").textContent = topics[topic][1];
+          $("extras-title").textContent = topics[topic][1];
+          $("extras-note").textContent = topics[topic][2];
       }
       $("extension").textContent = "." + extension;
       $("image-note").textContent = note;
@@ -435,6 +1527,12 @@
       });
       playground.dataset.mode = selected.dataset.mode;
       render();
+
+      if (window.gsap && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const panel = $(selected.getAttribute("aria-controls"));
+        gsap.fromTo(panel, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out" });
+        gsap.fromTo(".badge.result", { scale: 0.85, rotation: 2 }, { scale: 1, rotation: 7, duration: 0.4, ease: "back.out(2)" });
+      }
     }
 
     tabs.forEach((tab, index) => {
@@ -443,13 +1541,7 @@
         let next;
         if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
         if (event.key === "ArrowLeft") next = tabs[(index + tabs.length - 1) % tabs.length];
-        if (event.key === "Home") next = tabs[0];
-        if (event.key === "End") next = tabs[tabs.length - 1];
-        if (next) {
-          event.preventDefault();
-          selectTab(next);
-          next.focus();
-        }
+        if (next) { event.preventDefault(); selectTab(next); next.focus(); }
       });
     });
 
@@ -459,18 +1551,379 @@
         buttons.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
         change(button.dataset.value);
         render();
+        if (window.gsap) {
+          gsap.fromTo(button, { scale: 0.9 }, { scale: 1, duration: 0.3, ease: "back.out(2)" });
+        }
       }));
     }
+
     choose("formats", format => { playground.dataset.format = format; });
     choose("topics", value => { topic = value; });
     $("quality").addEventListener("input", render);
     $("size").addEventListener("input", render);
-    const downloads = $("downloads");
-    $("download").addEventListener("click", event => {
-      if (typeof downloads.showModal !== "function" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      downloads.showModal();
+
+    $("mascot-btn").addEventListener("click", () => {
+      const nextTab = tabs[(tabs.findIndex(t => t.getAttribute("aria-selected") === "true") + 1) % tabs.length];
+      selectTab(nextTab);
     });
+
+    /* 3. UI Screenshot Switcher, Hotspots & Lightbox */
+    const UI_IMAGES = {
+      queue: "./screen1.png",
+      empty: "./screen2.png"
+    };
+
+    const SPOTS = [
+      { title: "01 · Import & + From web", desc: "Add images, folders (with optional subfolders), or grab images directly from web pages." },
+      { title: "02 · Filter & Sortable Columns", desc: "Filter by name or format, sort by size or savings, and cherry-pick rows to run." },
+      { title: "03 · Parallel Thumbnails & Hover Preview", desc: "Thumbnails decode across CPU cores; hover any thumbnail to enlarge." },
+      { title: "04 · Independent Modular Steps", desc: "Toggle Convert, Compress, and Resize independently — inactive controls stay hidden." },
+      { title: "05 · Destination & Custom Suffix", desc: "Save beside originals with a live suffix preview, in a separate folder, or replace after confirmation." },
+      { title: "01 · Drag & Drop Folders", desc: "Drop images or nested folders straight in. Supports JPEG, PNG, WebP, AVIF, BMP, GIF, and TIFF." },
+      { title: "02 · Built-in Web Scraper", desc: "Fetch from web pages or entire sites with minimum KiB and pixel resolution filters." },
+      { title: "03 · Auto Metadata Removal", desc: "EXIF, GPS, and ICC profiles are stripped by default for privacy." }
+    ];
+
+    const appImg = $("app-screenshot");
+    const lbImg = $("lightbox-img");
+    const bubble = $("spot-bubble");
+    const hotspots = [...document.querySelectorAll(".hotspot")];
+
+    function setSpot(index) {
+      const target = hotspots.find(h => Number(h.dataset.spot) === index);
+      if (!target) return;
+      hotspots.forEach(h => h.classList.toggle("active", h === target));
+      $("spot-title").textContent = SPOTS[index].title.replace(/^\d+\s·\s/, "");
+      $("spot-desc").textContent = SPOTS[index].desc;
+      bubble.hidden = false;
+      bubble.dataset.pos = target.dataset.pos || "bottom";
+      bubble.style.top = target.style.top;
+      bubble.style.left = target.style.left;
+    }
+
+    function switchView(view) {
+      $("btn-view-queue").setAttribute("aria-pressed", String(view === "queue"));
+      $("btn-view-empty").setAttribute("aria-pressed", String(view === "empty"));
+      if (window.gsap) {
+        gsap.to(appImg, {
+          opacity: 0.15,
+          scale: 0.99,
+          duration: 0.14,
+          onComplete: () => {
+            appImg.src = UI_IMAGES[view];
+            lbImg.src = UI_IMAGES[view];
+            gsap.to(appImg, { opacity: 1, scale: 1, duration: 0.25, ease: "power2.out" });
+          }
+        });
+      } else {
+        appImg.src = UI_IMAGES[view];
+        lbImg.src = UI_IMAGES[view];
+      }
+      hotspots.forEach(h => { h.hidden = h.dataset.view !== view; });
+      setSpot(view === "queue" ? 0 : 5);
+    }
+
+    $("btn-view-queue").addEventListener("click", () => switchView("queue"));
+    $("btn-view-empty").addEventListener("click", () => switchView("empty"));
+    bubble.addEventListener("click", e => e.stopPropagation());
+    $("spot-close").addEventListener("click", e => {
+      e.stopPropagation();
+      bubble.hidden = true;
+      hotspots.forEach(h => h.classList.remove("active"));
+    });
+
+    hotspots.forEach(h => {
+      const activate = e => {
+        e.stopPropagation();
+        setSpot(Number(h.dataset.spot));
+      };
+      h.addEventListener("click", activate);
+      h.addEventListener("mouseenter", activate);
+    });
+
+    /* 4. Cursor-tracking Spotlight Glow on Bento Cards & CTA */
+    document.querySelectorAll(".card, .cta-banner").forEach(card => {
+      card.addEventListener("pointermove", e => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty("--mx", (e.clientX - r.left) + "px");
+        card.style.setProperty("--my", (e.clientY - r.top) + "px");
+      });
+    });
+
+    /* 5. Modals */
+    const lightbox = $("lightbox");
+    $("screen-viewport").addEventListener("click", () => lightbox.showModal());
+
+    const downloads = $("downloads");
+    ["download", "download-hero", "download-bottom"].forEach(id => {
+      const btn = $(id);
+      if (!btn) return;
+      btn.addEventListener("click", event => {
+        if (typeof downloads.showModal !== "function" || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        downloads.showModal();
+      });
+    });
+
+    /* 6. GSAP Scroll & Hover Animations */
+    (function initGSAP() {
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!window.gsap || !window.ScrollTrigger || reduced) return;
+
+      gsap.registerPlugin(ScrollTrigger);
+
+      // Scroll progress bar
+      gsap.to("#scroll-progress", {
+        scaleX: 1,
+        ease: "none",
+        scrollTrigger: {
+          trigger: document.documentElement,
+          start: "top top",
+          end: "bottom bottom",
+          scrub: 0.15
+        }
+      });
+
+      // Header entrance
+      gsap.from("header", { y: -30, opacity: 0, duration: 0.65, ease: "power3.out" });
+
+      // Hero entrance timeline
+      const heroTl = gsap.timeline({ defaults: { ease: "power3.out" } });
+      heroTl
+        .from(".hero-kicker", { y: 18, opacity: 0, scale: 0.92, duration: 0.5 })
+        .from("h1", { y: 28, opacity: 0, duration: 0.65 }, "-=0.3")
+        .from(".intro", { y: 20, opacity: 0, duration: 0.55 }, "-=0.4")
+        .from(".hero-cta-row > *", { y: 18, opacity: 0, scale: 0.94, stagger: 0.08, duration: 0.5 }, "-=0.35")
+        .from(".hero-pills .pill", { y: 14, opacity: 0, scale: 0.9, stagger: 0.06, duration: 0.45 }, "-=0.3")
+        .from(".scene", { scale: 0.94, opacity: 0, duration: 0.7, ease: "back.out(1.4)" }, "-=0.35")
+        .from(".badge.original", { x: -24, opacity: 0, rotation: -16, duration: 0.5, ease: "back.out(1.7)" }, "-=0.4")
+        .from(".badge.result", { x: 24, opacity: 0, rotation: 16, duration: 0.5, ease: "back.out(1.7)" }, "-=0.45")
+        .from(".tabs button", { y: 14, opacity: 0, stagger: 0.06, duration: 0.4 }, "-=0.3")
+        .from(".panels", { y: 14, opacity: 0, duration: 0.45 }, "-=0.25");
+
+      // Continuous ambient loops
+      gsap.to(".orbit-1", { strokeDashoffset: -120, duration: 24, repeat: -1, ease: "none" });
+      gsap.to(".orbit-2", { strokeDashoffset: 120, duration: 30, repeat: -1, ease: "none" });
+      gsap.to(".kicker-star", { rotation: 180, duration: 6, repeat: -1, yoyo: true, ease: "sine.inOut" });
+      gsap.to(".twink", {
+        scale: 1.35,
+        opacity: 0.55,
+        transformOrigin: "center",
+        duration: 1.8,
+        stagger: { each: 0.35, repeat: -1, yoyo: true },
+        ease: "sine.inOut"
+      });
+
+      const mascotFloat = gsap.to(".mascot", {
+        y: -11,
+        rotation: 6,
+        duration: 2.3,
+        repeat: -1,
+        yoyo: true,
+        ease: "sine.inOut"
+      });
+
+      // Scroll parallax in hero scene
+      gsap.to(".postcard-stack", {
+        y: -26,
+        ease: "none",
+        scrollTrigger: { trigger: ".playground", start: "top 30%", end: "bottom top", scrub: true }
+      });
+      gsap.to(".mascot", {
+        yPercent: -35,
+        ease: "none",
+        scrollTrigger: { trigger: ".playground", start: "top 30%", end: "bottom top", scrub: true }
+      });
+      gsap.to(".badge.original", {
+        x: -22,
+        y: -14,
+        ease: "none",
+        scrollTrigger: { trigger: ".playground", start: "top 30%", end: "bottom top", scrub: true }
+      });
+      gsap.to(".badge.result", {
+        x: 22,
+        y: -20,
+        ease: "none",
+        scrollTrigger: { trigger: ".playground", start: "top 30%", end: "bottom top", scrub: true }
+      });
+
+      // Section headers scroll reveal
+      gsap.utils.toArray(".section-head").forEach(head => {
+        gsap.from(head.children, {
+          y: 26,
+          opacity: 0,
+          duration: 0.65,
+          stagger: 0.1,
+          ease: "power3.out",
+          scrollTrigger: { trigger: head, start: "top 86%", once: true }
+        });
+      });
+
+      // Interface showcase scroll reveal
+      gsap.from(".showcase-controls .view-btn", {
+        y: 18,
+        opacity: 0,
+        stagger: 0.1,
+        duration: 0.5,
+        ease: "power2.out",
+        scrollTrigger: { trigger: ".showcase-controls", start: "top 88%", once: true }
+      });
+
+      gsap.from(".app-window", {
+        y: 45,
+        scale: 0.95,
+        opacity: 0,
+        duration: 0.85,
+        ease: "power3.out",
+        scrollTrigger: { trigger: ".window-stage", start: "top 84%", once: true }
+      });
+
+      // Pipeline cards scroll stagger
+      gsap.from(".pipeline-grid .step-card", {
+        y: 34,
+        opacity: 0,
+        scale: 0.95,
+        duration: 0.6,
+        stagger: 0.08,
+        ease: "back.out(1.4)",
+        scrollTrigger: { trigger: ".pipeline-grid", start: "top 85%", once: true }
+      });
+
+      // Bento boxes + integrated CTA scroll stagger
+      gsap.from(".bento > *", {
+        y: 40,
+        opacity: 0,
+        scale: 0.96,
+        duration: 0.65,
+        stagger: 0.09,
+        ease: "power3.out",
+        scrollTrigger: { trigger: ".bento", start: "top 85%", once: true }
+      });
+
+      // Footer scroll reveal
+      gsap.from("footer > *", {
+        y: 16,
+        opacity: 0,
+        stagger: 0.08,
+        duration: 0.5,
+        ease: "power2.out",
+        scrollTrigger: { trigger: "footer", start: "top 95%", once: true }
+      });
+
+      /* --- Interactive Hover Animations --- */
+
+      // Wordmark alien wiggle
+      const wordmark = document.querySelector(".wordmark");
+      const wordmarkSvg = wordmark.querySelector("svg");
+      wordmark.addEventListener("mouseenter", () => {
+        gsap.to(wordmarkSvg, { rotation: -16, scale: 1.18, duration: 0.35, ease: "back.out(2.2)" });
+      });
+      wordmark.addEventListener("mouseleave", () => {
+        gsap.to(wordmarkSvg, { rotation: 0, scale: 1, duration: 0.4, ease: "elastic.out(1, 0.5)" });
+      });
+
+      // Mascot hover bounce
+      const mascot = $("mascot-btn");
+      mascot.addEventListener("mouseenter", () => {
+        mascotFloat.pause();
+        gsap.to(mascot, { scale: 1.18, rotation: -10, duration: 0.35, ease: "back.out(2.4)" });
+      });
+      mascot.addEventListener("mouseleave", () => {
+        gsap.to(mascot, {
+          scale: 1,
+          rotation: 10,
+          duration: 0.45,
+          ease: "elastic.out(1, 0.5)",
+          onComplete: () => mascotFloat.resume()
+        });
+      });
+
+      // Badges hover pop
+      document.querySelectorAll(".badge").forEach(badge => {
+        const baseRot = badge.classList.contains("original") ? -8 : 7;
+        badge.addEventListener("mouseenter", () => {
+          gsap.to(badge, { scale: 1.08, rotation: 0, duration: 0.25, ease: "back.out(2)" });
+        });
+        badge.addEventListener("mouseleave", () => {
+          gsap.to(badge, { scale: 1, rotation: baseRot, duration: 0.35, ease: "power2.out" });
+        });
+      });
+
+      // Magnetic buttons
+      document.querySelectorAll(".magnetic").forEach(btn => {
+        btn.addEventListener("pointermove", e => {
+          const r = btn.getBoundingClientRect();
+          const dx = (e.clientX - r.left - r.width / 2) * 0.22;
+          const dy = (e.clientY - r.top - r.height / 2) * 0.28;
+          gsap.to(btn, { x: dx, y: dy - 2, duration: 0.25, ease: "power2.out" });
+        });
+        btn.addEventListener("pointerleave", () => {
+          gsap.to(btn, { x: 0, y: 0, duration: 0.45, ease: "elastic.out(1, 0.45)" });
+        });
+      });
+
+      // Pills, format chips & keyboard items hover bounce
+      document.querySelectorAll(".pill, .fmt-chip, .kbd-item").forEach(el => {
+        el.addEventListener("mouseenter", () => {
+          gsap.to(el, { y: -3, scale: 1.05, duration: 0.22, ease: "back.out(2)" });
+        });
+        el.addEventListener("mouseleave", () => {
+          gsap.to(el, { y: 0, scale: 1, duration: 0.3, ease: "power2.out" });
+        });
+      });
+
+      // Tabs & choice buttons hover lift
+      document.querySelectorAll(".tabs button, .choice, .view-btn").forEach(btn => {
+        btn.addEventListener("mouseenter", () => {
+          gsap.to(btn, { y: -2, duration: 0.2, ease: "power2.out" });
+        });
+        btn.addEventListener("mouseleave", () => {
+          gsap.to(btn, { y: 0, duration: 0.25, ease: "power2.out" });
+        });
+      });
+
+      // Pipeline cards hover lift
+      document.querySelectorAll(".step-card").forEach(card => {
+        card.addEventListener("mouseenter", () => {
+          gsap.to(card, { y: -6, duration: 0.28, ease: "back.out(1.8)" });
+        });
+        card.addEventListener("mouseleave", () => {
+          gsap.to(card, { y: 0, duration: 0.35, ease: "power2.out" });
+        });
+      });
+
+      // Bento cards & integrated CTA hover lift
+      document.querySelectorAll(".bento .card, .bento .cta-banner").forEach(card => {
+        card.addEventListener("mouseenter", () => {
+          gsap.to(card, { x: -4, y: -4, duration: 0.26, ease: "back.out(1.7)" });
+        });
+        card.addEventListener("mouseleave", () => {
+          gsap.to(card, { x: 0, y: 0, duration: 0.35, ease: "power2.out" });
+        });
+      });
+
+      // Smooth GSAP 3D tilt on App Window
+      const tiltWin = $("tilt-window");
+      const rotX = gsap.quickTo(tiltWin, "rotationX", { duration: 0.35, ease: "power2.out" });
+      const rotY = gsap.quickTo(tiltWin, "rotationY", { duration: 0.35, ease: "power2.out" });
+      const winScale = gsap.quickTo(tiltWin, "scale", { duration: 0.35, ease: "power2.out" });
+
+      gsap.set(tiltWin, { transformPerspective: 1400 });
+      tiltWin.addEventListener("pointermove", e => {
+        const rect = tiltWin.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width - 0.5;
+        const y = (e.clientY - rect.top) / rect.height - 0.5;
+        rotY(x * 4.2);
+        rotX(-y * 3);
+        winScale(1.008);
+      });
+      tiltWin.addEventListener("pointerleave", () => {
+        rotY(0);
+        rotX(0);
+        winScale(1);
+      });
+    })();
+
     render();
   </script>
 </body>

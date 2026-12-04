@@ -49,6 +49,9 @@ pub struct WebImage {
     pub format: String,
     /// Miniatura decodificata dai primi byte, quando bastano.
     pub preview: Option<RgbaImage>,
+    /// Sottocartella di destinazione associata al link di origine (presente
+    /// quando si analizzano più link contemporaneamente).
+    pub folder: Option<String>,
 }
 
 pub enum ScanEvent {
@@ -555,6 +558,7 @@ fn probe_candidate(
     candidate: &Candidate,
     options: &ScanOptions,
     fingerprints: &Mutex<HashSet<Fingerprint>>,
+    folder: Option<&str>,
 ) -> Result<Option<WebImage>> {
     let mut partial = fetch_partial(agent, &candidate.primary, &candidate.page)?;
     let mut used = candidate.primary.clone();
@@ -609,6 +613,7 @@ fn probe_candidate(
         dimensions,
         format,
         preview: decode_preview(&partial.bytes),
+        folder: folder.map(str::to_string),
     }))
 }
 
@@ -711,14 +716,20 @@ fn download_one(agent: &ureq::Agent, image: &WebImage, dir: &Path) -> Result<Pat
     if response.status().as_u16() >= 400 {
         bail!("HTTP {}", response.status().as_u16());
     }
+    let target_dir = match &image.folder {
+        Some(folder) => dir.join(folder),
+        None => dir.to_path_buf(),
+    };
+    fs::create_dir_all(&target_dir)
+        .with_context(|| format!("Creazione della cartella {}", target_dir.display()))?;
     let content_type = header(&response, "content-type");
     let (stem, extension) = file_parts(&image.url, &image.format, content_type.as_deref());
-    let mut temp = tempfile::NamedTempFile::new_in(dir)
-        .with_context(|| format!("Cartella {} non scrivibile", dir.display()))?;
+    let mut temp = tempfile::NamedTempFile::new_in(&target_dir)
+        .with_context(|| format!("Cartella {} non scrivibile", target_dir.display()))?;
     std::io::copy(&mut response.body_mut().as_reader(), temp.as_file_mut())
         .with_context(|| format!("Download di {} interrotto", image.url))?;
     temp.as_file().sync_all()?;
-    persist_with_numbering(temp, dir, &stem, &extension)
+    persist_with_numbering(temp, &target_dir, &stem, &extension)
 }
 
 /// Persistenza senza sovrascrittura, con rinomina "nome (2).jpg".
@@ -1146,65 +1157,163 @@ fn crawl(
 // Orchestrazione
 // ---------------------------------------------------------------------------
 
+/// Genera un nome cartella sicuro e leggibile a partire da un URL.
+pub fn folder_name_for_url(url: &Url) -> String {
+    let host = url.host_str().unwrap_or("sito");
+    let path = url.path().trim_matches('/');
+    let mut raw = if path.is_empty() {
+        host.to_string()
+    } else {
+        format!("{host}_{path}")
+    };
+    if let Some(query) = url.query().filter(|q| !q.is_empty()) {
+        raw.push('_');
+        raw.push_str(query);
+    }
+    let decoded = percent_encoding::percent_decode_str(&raw).decode_utf8_lossy();
+    let mut sanitized = String::with_capacity(decoded.len().min(100));
+    let mut last_underscore = false;
+    for c in decoded.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') {
+            sanitized.push(c);
+            last_underscore = false;
+        } else if !last_underscore {
+            sanitized.push('_');
+            last_underscore = true;
+        }
+        if sanitized.len() >= 100 {
+            break;
+        }
+    }
+    let sanitized = sanitized.trim_matches(['.', '-', '_']).to_string();
+    if sanitized.is_empty() {
+        format!("link-{:x}", url_hash(url))
+    } else {
+        sanitized
+    }
+}
+
+/// Assegna nomi di sottocartella univoci per una lista di URL.
+pub fn assign_folder_names(urls: &[Url]) -> Vec<String> {
+    let mut taken = HashSet::new();
+    urls.iter()
+        .map(|url| {
+            let base = folder_name_for_url(url);
+            if taken.insert(base.clone()) {
+                return base;
+            }
+            for index in 2..10_000 {
+                let candidate = format!("{base} ({index})");
+                if taken.insert(candidate.clone()) {
+                    return candidate;
+                }
+            }
+            format!("link-{:x}", url_hash(url))
+        })
+        .collect()
+}
+
 /// Analizza una pagina (o un intero sito), verifica con richieste parziali
 /// le immagini trovate e invia gli eventi alla UI.
+#[cfg(test)]
 pub fn scan(
     start: &Url,
     options: &ScanOptions,
     cancel: &Arc<AtomicBool>,
     tx: SyncSender<ScanEvent>,
 ) {
-    let agent = agent();
-    let mut candidates: Vec<Candidate> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    scan_many(std::slice::from_ref(start), options, cancel, tx);
+}
 
-    if options.crawl_site {
-        let _ = tx.send(ScanEvent::Status("Lettura di robots.txt…".into()));
-        let robots = Arc::new(Robots::load(&agent, start));
-        let _ = tx.send(ScanEvent::Status(format!(
-            "Analisi del sito in corso (al massimo {} pagine)…",
-            options.max_pages
-        )));
-        for (page, html) in crawl(&agent, start, options.max_pages, &robots, cancel) {
-            collect_from_html(&html, &page, &mut candidates, &mut seen);
-        }
-    } else {
-        let _ = tx.send(ScanEvent::Status(format!("Analisi di {start}…")));
-        match fetch_page(&agent, start) {
-            Ok(html) => collect_from_html(&html, start, &mut candidates, &mut seen),
-            Err(err) => {
-                let _ = tx.send(ScanEvent::Error(format!("{start}: {err:#}")));
-            }
-        }
-    }
-
-    if cancel.load(Ordering::Relaxed) || candidates.is_empty() {
-        if candidates.is_empty() {
-            let _ = tx.send(ScanEvent::Status("Nessuna immagine trovata.".into()));
-        }
+/// Analizza uno o più URL (pagina singola o intero sito per ciascuno),
+/// assegnando una sottocartella specifica a ogni link quando ce n'è più d'uno.
+pub fn scan_many(
+    starts: &[Url],
+    options: &ScanOptions,
+    cancel: &Arc<AtomicBool>,
+    tx: SyncSender<ScanEvent>,
+) {
+    if starts.is_empty() {
         let _ = tx.send(ScanEvent::Finished);
         return;
     }
-    let _ = tx.send(ScanEvent::Status(format!(
-        "Trovate {} immagini uniche, verifica in corso…",
-        candidates.len()
-    )));
+    let agent = Arc::new(agent());
+    let folders: Vec<Option<String>> = if starts.len() > 1 {
+        assign_folder_names(starts).into_iter().map(Some).collect()
+    } else {
+        vec![None]
+    };
+    let mut total_candidates = 0usize;
 
-    let agent = Arc::new(agent);
-    let fingerprints = Arc::new(Mutex::new(HashSet::<Fingerprint>::new()));
-    let options = options.clone();
-    let worker_tx = tx.clone();
-    pool(candidates, cancel, move |candidate| {
-        match probe_candidate(&agent, &candidate, &options, &fingerprints) {
-            Ok(Some(image)) => {
-                let _ = worker_tx.send(ScanEvent::Image(Box::new(image)));
+    for (idx, (start, folder)) in starts.iter().zip(folders.iter()).enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let prefix = if starts.len() > 1 {
+            format!("[{}/{}] ", idx + 1, starts.len())
+        } else {
+            String::new()
+        };
+        let mut candidates: Vec<Candidate> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+
+        if options.crawl_site {
+            let _ = tx.send(ScanEvent::Status(format!("{prefix}Lettura di robots.txt…")));
+            let robots = Arc::new(Robots::load(&agent, start));
+            let _ = tx.send(ScanEvent::Status(format!(
+                "{prefix}Analisi del sito in corso (al massimo {} pagine)…",
+                options.max_pages
+            )));
+            for (page, html) in crawl(&agent, start, options.max_pages, &robots, cancel) {
+                collect_from_html(&html, &page, &mut candidates, &mut seen);
             }
-            Ok(None) => {}
-            Err(err) => {
-                let _ = worker_tx.send(ScanEvent::Error(format!("{}: {err:#}", candidate.primary)));
+        } else {
+            let _ = tx.send(ScanEvent::Status(format!("{prefix}Analisi di {start}…")));
+            match fetch_page(&agent, start) {
+                Ok(html) => collect_from_html(&html, start, &mut candidates, &mut seen),
+                Err(err) => {
+                    let _ = tx.send(ScanEvent::Error(format!("{start}: {err:#}")));
+                }
             }
         }
-    });
+
+        if cancel.load(Ordering::Relaxed) || candidates.is_empty() {
+            continue;
+        }
+        total_candidates += candidates.len();
+        let _ = tx.send(ScanEvent::Status(format!(
+            "{prefix}Trovate {} immagini uniche, verifica in corso…",
+            candidates.len()
+        )));
+
+        let fingerprints = Arc::new(Mutex::new(HashSet::<Fingerprint>::new()));
+        let options = options.clone();
+        let worker_tx = tx.clone();
+        let worker_agent = Arc::clone(&agent);
+        let folder = folder.clone();
+        pool(candidates, cancel, move |candidate| {
+            match probe_candidate(
+                &worker_agent,
+                &candidate,
+                &options,
+                &fingerprints,
+                folder.as_deref(),
+            ) {
+                Ok(Some(image)) => {
+                    let _ = worker_tx.send(ScanEvent::Image(Box::new(image)));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    let _ = worker_tx
+                        .send(ScanEvent::Error(format!("{}: {err:#}", candidate.primary)));
+                }
+            }
+        });
+    }
+
+    if total_candidates == 0 && !cancel.load(Ordering::Relaxed) {
+        let _ = tx.send(ScanEvent::Status("Nessuna immagine trovata.".into()));
+    }
     let _ = tx.send(ScanEvent::Finished);
 }
 
@@ -1816,6 +1925,104 @@ mod tests {
         assert!(paths.contains(&"/b.png".to_string()), "percorsi: {paths:?}");
         // La pagina vietata da robots.txt non è mai stata richiesta.
         assert!(!server.route("/private/x.html"));
+        shutdown(&server);
+    }
+
+    #[test]
+    fn folder_names_sanitize_and_deduplicate() {
+        let urls = vec![
+            url("https://esempio.it/galleria/estate-2025/"),
+            url("https://esempio.it/"),
+            url("https://esempio.it/?page=2"),
+        ];
+        let names = assign_folder_names(&urls);
+        assert_eq!(names[0], "esempio.it_galleria_estate-2025");
+        assert_eq!(names[1], "esempio.it");
+        assert_eq!(names[2], "esempio.it_page_2");
+
+        // Collisione di nomi sanitizzati: aggiunge " (2)".
+        let colliding = vec![
+            url("https://esempio.it/a?x=1"),
+            url("https://esempio.it/a/x/1"),
+        ];
+        let dedup = assign_folder_names(&colliding);
+        assert_eq!(dedup[0], "esempio.it_a_x_1");
+        assert_eq!(dedup[1], "esempio.it_a_x_1 (2)");
+    }
+
+    #[test]
+    fn scan_many_and_download_creates_folders_only_for_links_with_photos() {
+        let png_a = png_bytes(120, 80);
+        let png_b = png_bytes(90, 60);
+        let server = spawn_server(vec![
+            (
+                "/album-uno",
+                200,
+                "text/html",
+                b"<img src=\"/uno.png\">".to_vec(),
+            ),
+            ("/vuoto", 200, "text/html", b"<p>Nessuna foto</p>".to_vec()),
+            (
+                "/album-due",
+                200,
+                "text/html",
+                b"<img src=\"/due.png\">".to_vec(),
+            ),
+            ("/uno.png", 200, "image/png", png_a),
+            ("/due.png", 200, "image/png", png_b),
+        ]);
+        let starts = vec![
+            server.base.join("/album-uno").unwrap(),
+            server.base.join("/vuoto").unwrap(),
+            server.base.join("/album-due").unwrap(),
+        ];
+        let expected_folders = assign_folder_names(&starts);
+        let options = ScanOptions {
+            crawl_site: false,
+            max_pages: 1,
+            min_kb: 0,
+            min_width: 0,
+            min_height: 0,
+        };
+        let (tx, rx) = mpsc::sync_channel(64);
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let starts = starts.clone();
+            let cancel = Arc::clone(&cancel);
+            std::thread::spawn(move || scan_many(&starts, &options, &cancel, tx));
+        }
+        let mut images = Vec::new();
+        for event in rx {
+            match event {
+                ScanEvent::Image(image) => images.push(*image),
+                ScanEvent::Finished => break,
+                _ => {}
+            }
+        }
+        assert_eq!(images.len(), 2);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = mpsc::sync_channel(64);
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let dir = dir.path().to_path_buf();
+            std::thread::spawn(move || download(images, &dir, &cancel, tx));
+        }
+        let mut saved = Vec::new();
+        for event in rx {
+            match event {
+                DownloadEvent::Saved(path) => saved.push(path),
+                DownloadEvent::Error(error) => panic!("download: {error}"),
+                DownloadEvent::Finished { cancelled } => {
+                    assert!(!cancelled);
+                    break;
+                }
+            }
+        }
+        assert_eq!(saved.len(), 2);
+        assert!(dir.path().join(&expected_folders[0]).join("uno.png").exists());
+        assert!(!dir.path().join(&expected_folders[1]).exists());
+        assert!(dir.path().join(&expected_folders[2]).join("due.png").exists());
         shutdown(&server);
     }
 }

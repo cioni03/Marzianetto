@@ -322,8 +322,8 @@ const IT: Strings = Strings {
 
     web_downloading_title: "Download in corso",
     web_title: "Recupera da pagina web",
-    web_subtitle: "Analizza una pagina (o un intero sito), scegli le foto e importale.",
-    web_page_label: "Pagina",
+    web_subtitle: "Analizza una o più pagine (o siti), scegli le foto e importale.",
+    web_page_label: "Link",
     web_analyze: "Analizza",
     web_this_page: "Solo questa pagina",
     web_whole_site: "Intero sito",
@@ -491,8 +491,8 @@ const EN: Strings = Strings {
 
     web_downloading_title: "Downloading",
     web_title: "Fetch from web page",
-    web_subtitle: "Scan a page (or whole site), pick photos and import them.",
-    web_page_label: "Page",
+    web_subtitle: "Scan one or more pages (or sites), pick photos and import them.",
+    web_page_label: "Links",
     web_analyze: "Analyze",
     web_this_page: "This page only",
     web_whole_site: "Whole site",

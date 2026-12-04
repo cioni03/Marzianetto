@@ -2343,6 +2343,7 @@ mod tests {
             dimensions: [1920, 1080],
             format: "Jpeg".into(),
             preview: None,
+            folder: None,
         });
         let mut frame = eframe::Frame::_new_kittest();
         let mut labels: Vec<String> = Vec::new();
@@ -2380,6 +2381,47 @@ mod tests {
                 "manca «{expected}» in {labels:?}"
             );
         }
+    }
+
+    #[test]
+    fn web_dialog_width_stays_bounded_across_frames() {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = CompressorApp::new(&cc, Vec::new());
+        app.web.open = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut widths = Vec::new();
+        for _ in 0..10 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1280.0, 860.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            let max_width = output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.rect.width() >= 700.0 && rect.rect.width() < 1200.0 =>
+                    {
+                        Some(rect.rect.width())
+                    }
+                    _ => None,
+                })
+                .fold(0.0_f32, f32::max);
+            widths.push(max_width);
+        }
+        let settled = *widths.last().unwrap();
+        assert!(settled > 0.0 && settled <= 1000.0, "larghezze: {widths:?}");
+        assert!(
+            (widths[9] - widths[5]).abs() < 1.0,
+            "la finestra continua ad allargarsi: {widths:?}"
+        );
     }
 
     #[test]

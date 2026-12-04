@@ -220,18 +220,13 @@ impl WebImport {
     }
 
     fn start_scan(&mut self, settings: &Settings) {
-        let trimmed = self.url.trim();
-        let parsed = url::Url::parse(trimmed)
-            .ok()
-            .or_else(|| url::Url::parse(&format!("https://{trimmed}")).ok());
-        let Some(start) = parsed else {
-            self.status = "Inserisci un URL valido, ad esempio https://esempio.it/galleria".into();
-            return;
+        let urls = match parse_urls(&self.url) {
+            Ok(urls) => urls,
+            Err(message) => {
+                self.status = message;
+                return;
+            }
         };
-        if !matches!(start.scheme(), "http" | "https") {
-            self.status = "Sono supportati solo gli indirizzi http e https.".into();
-            return;
-        }
         self.cancel_scan = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel(16);
         self.scan_rx = Some(rx);
@@ -246,7 +241,7 @@ impl WebImport {
             min_height: settings.web_min_height,
         };
         let cancel = Arc::clone(&self.cancel_scan);
-        std::thread::spawn(move || web::scan(&start, &options, &cancel, tx));
+        std::thread::spawn(move || web::scan_many(&urls, &options, &cancel, tx));
     }
 
     fn start_download(&mut self, settings: &Settings) {
@@ -310,19 +305,34 @@ impl WebImport {
     }
 
     fn search_body(&mut self, ui: &mut egui::Ui, settings: &mut Settings, t: &i18n::Strings) {
-        ui.horizontal(|ui| {
+        ui.horizontal_top(|ui| {
             ui.label(t.web_page_label);
-            let mut field = theme::text_input(&mut self.url)
-                .hint_text("https://esempio.it/galleria")
-                .desired_width((ui.available_width() - 126.0).max(160.0));
-            if self.scan_rx.is_some() {
-                field = field.interactive(false);
-            }
-            let response = ui.add(field);
+            let field_width = (ui.available_width() - 140.0).clamp(160.0, 620.0);
             let scanning = self.scan_rx.is_some();
+            let mut has_focus = false;
+            ui.allocate_ui(Vec2::new(field_width, 84.0), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("web_urls_scroll")
+                    .max_width(field_width)
+                    .max_height(84.0)
+                    .show(ui, |ui| {
+                        let mut field = egui::TextEdit::multiline(&mut self.url)
+                            .hint_text(
+                                "https://esempio.it/galleria-1\nhttps://esempio.it/galleria-2",
+                            )
+                            .desired_rows(3)
+                            .desired_width(ui.available_width())
+                            .margin(egui::Margin::symmetric(10, 7));
+                        if scanning {
+                            field = field.interactive(false);
+                        }
+                        let response = ui.add(field);
+                        has_focus = response.has_focus();
+                    });
+            });
             let submitted = !scanning
-                && response.lost_focus()
-                && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                && has_focus
+                && ui.input(|input| input.modifiers.command && input.key_pressed(egui::Key::Enter));
             if submitted
                 || ui
                     .add_enabled(
@@ -527,6 +537,15 @@ impl WebImport {
                                                         .max_size(Vec2::new(480.0, 360.0)),
                                                 );
                                                 ui.label(item.image.url.as_str());
+                                                if let Some(folder) = &item.image.folder {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "Cartella: {folder}"
+                                                        ))
+                                                        .small()
+                                                        .color(theme::BLUE),
+                                                    );
+                                                }
                                             });
                                         } else if item.pending.is_some() {
                                             let (busy, _) =
@@ -648,4 +667,47 @@ fn download_dir(settings: &Settings) -> PathBuf {
         .web_download_dir
         .clone()
         .unwrap_or_else(web::default_download_dir)
+}
+
+/// Estrae uno o più URL (separati da a capo o spazi), aggiungendo https://
+/// quando manca lo schema e rimuovendo eventuali duplicati.
+fn parse_urls(input: &str) -> Result<Vec<url::Url>, String> {
+    let mut urls = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for token in input.split_whitespace() {
+        let parsed = url::Url::parse(token)
+            .ok()
+            .or_else(|| url::Url::parse(&format!("https://{token}")).ok());
+        let Some(url) = parsed else {
+            return Err(format!("URL non valido: {token}"));
+        };
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(format!(
+                "Sono supportati solo gli indirizzi http e https ({token})."
+            ));
+        }
+        if seen.insert(url.as_str().to_string()) {
+            urls.push(url);
+        }
+    }
+    if urls.is_empty() {
+        return Err("Inserisci almeno un URL valido, ad esempio https://esempio.it/galleria".into());
+    }
+    Ok(urls)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_urls;
+
+    #[test]
+    fn parse_urls_splits_deduplicates_and_validates() {
+        let urls = parse_urls("https://a.it/1\n  b.it/2  https://a.it/1\n").unwrap();
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0].as_str(), "https://a.it/1");
+        assert_eq!(urls[1].as_str(), "https://b.it/2");
+
+        assert!(parse_urls("   \n  ").is_err());
+        assert!(parse_urls("ftp://esempio.it/file").is_err());
+    }
 }

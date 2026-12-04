@@ -42,6 +42,16 @@ impl GridItem {
             format_bytes(self.image.bytes)
         )
     }
+
+    fn page_label(&self) -> String {
+        let host = self.image.page.host_str().unwrap_or("");
+        let path = self.image.page.path().trim_end_matches('/');
+        if path.is_empty() {
+            host.to_string()
+        } else {
+            format!("{host}{path}")
+        }
+    }
 }
 
 pub struct WebImport {
@@ -484,7 +494,7 @@ impl WebImport {
     /// dentro un'area scorrevole, con rettangolo di selezione durante
     /// il trascinamento.
     fn grid(&mut self, ui: &mut egui::Ui) {
-        const CELL: Vec2 = Vec2::new(168.0, 152.0);
+        const CELL: Vec2 = Vec2::new(168.0, 172.0);
         const PREVIEW: Vec2 = Vec2::new(150.0, 96.0);
         let mut rects: Vec<(usize, Rect)> = Vec::new();
         let mut toggled: Option<usize> = None;
@@ -537,6 +547,14 @@ impl WebImport {
                                                         .max_size(Vec2::new(480.0, 360.0)),
                                                 );
                                                 ui.label(item.image.url.as_str());
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Pagina: {}",
+                                                        item.image.page
+                                                    ))
+                                                    .small()
+                                                    .color(theme::MUTED),
+                                                );
                                                 if let Some(folder) = &item.image.folder {
                                                     ui.label(
                                                         egui::RichText::new(format!(
@@ -571,6 +589,15 @@ impl WebImport {
                                                     .color(theme::MUTED),
                                             );
                                         });
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(item.page_label())
+                                                    .small()
+                                                    .color(theme::BLUE),
+                                            )
+                                            .truncate(),
+                                        )
+                                        .on_hover_text(item.image.page.as_str());
                                     });
                                 },
                             );

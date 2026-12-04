@@ -2374,6 +2374,7 @@ mod tests {
             "Recupera da pagina web",
             "Seleziona tutte",
             "1920×1080",
+            "esempio.it",
             "Scegli immagini (0)",
         ] {
             assert!(

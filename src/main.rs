@@ -4,6 +4,7 @@ mod compressor;
 mod i18n;
 mod importer;
 mod integration;
+mod mascot;
 mod metadata;
 mod model;
 mod settings;

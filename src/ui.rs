@@ -3,6 +3,7 @@ use crate::{
     i18n,
     importer::{self, ImportEvent},
     integration,
+    mascot::{MascotPlayer, MASCOT_BG},
     model::{format_bytes, format_savings, savings_percent, CompressionResult, Source},
     settings::{Destination, Language, OutputFormat, ResizeEdge, Settings},
     theme,
@@ -61,6 +62,16 @@ struct Summary {
     cancelled: bool,
 }
 
+#[derive(Default)]
+struct LiveStats {
+    input: u64,
+    output: u64,
+    succeeded: usize,
+    failed: usize,
+    current_file: Option<String>,
+    last_completed: Option<(String, u64, u64)>,
+}
+
 pub struct CompressorApp {
     logo: TextureHandle,
     settings: Settings,
@@ -92,6 +103,8 @@ pub struct CompressorApp {
     integration_installed: bool,
     integration_rx: Option<Receiver<(bool, Result<String, String>)>>,
     integration_message: Option<String>,
+    mascot: MascotPlayer,
+    live: LiveStats,
     #[cfg(target_os = "macos")]
     updater: crate::updater::Updater,
 }
@@ -156,6 +169,8 @@ impl CompressorApp {
             integration_installed: integration::installed(),
             integration_rx: None,
             integration_message: None,
+            mascot: MascotPlayer::default(),
+            live: LiveStats::default(),
             #[cfg(target_os = "macos")]
             updater,
         };
@@ -326,6 +341,8 @@ impl CompressorApp {
         self.run_indices = targets.into_iter().collect();
         self.work_started = Some(Instant::now());
         self.summary = None;
+        self.live = LiveStats::default();
+        self.mascot.start();
         self.run_destination = self.settings.destination;
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
@@ -416,29 +433,53 @@ impl CompressorApp {
                 Some(Ok(CompressionEvent::Started(index))) => {
                     if let Some(row) = self.rows.get_mut(index) {
                         row.status = Status::Working;
+                        let name = row
+                            .source
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| row.source.path.display().to_string());
+                        self.live.current_file = Some(name);
                     }
                 }
                 Some(Ok(CompressionEvent::Completed(index, result))) => {
                     self.completed += 1;
+                    self.mascot.on_photo_completed();
                     if let Some(row) = self.rows.get_mut(index) {
+                        let name = row
+                            .source
+                            .path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| row.source.path.display().to_string());
                         row.status = match result {
                             Ok(result) => {
+                                self.live.input += result.input_bytes;
+                                self.live.output += result.output_bytes;
+                                self.live.succeeded += 1;
+                                self.live.last_completed =
+                                    Some((name, result.input_bytes, result.output_bytes));
                                 row.replaced = self.run_destination == Destination::Replace;
                                 Status::Done(result)
                             }
-                            Err(error) => Status::Error(error),
+                            Err(error) => {
+                                self.live.failed += 1;
+                                Status::Error(error)
+                            }
                         };
                     }
                 }
                 Some(Ok(CompressionEvent::Finished { cancelled })) => {
                     self.work_rx = None;
                     self.work_started = None;
+                    self.mascot.finish();
                     self.finish_summary(cancelled);
                     break;
                 }
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.work_rx = None;
                     self.work_started = None;
+                    self.mascot.finish();
                     self.message("Elaborazione interrotta inaspettatamente.".into());
                     self.finish_summary(true);
                     break;
@@ -460,6 +501,7 @@ impl CompressorApp {
         if self.busy() || self.web.has_pending_previews() || self.save_due.is_some() {
             ctx.request_repaint_after(Duration::from_millis(40));
         }
+        self.mascot.update(ctx);
         if self.close_after_work && self.work_rx.is_none() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -1469,6 +1511,282 @@ impl CompressorApp {
             });
     }
 
+    fn live_conversion_panel(&mut self, ui: &mut egui::Ui) {
+        let t = i18n::get(self.settings.language);
+        let is_it = self.settings.language == Language::It;
+        let total = self.run_total.max(1);
+        let done = self.completed.min(total);
+        let remaining_count = total.saturating_sub(done);
+        let progress = done as f32 / total as f32;
+        let pct = (progress * 100.0).round() as u32;
+
+        // Hero stage: mascotte grande direttamente su #0D122C senza bordi.
+        ui.vertical_centered(|ui| {
+            self.mascot.show_frameless(ui, 224.0);
+            ui.add_space(4.0);
+            let (phase_text, phase_color) = if self.work_rx.is_none() {
+                (
+                    if is_it { "Completato!" } else { "Completed!" },
+                    theme::ACCENT,
+                )
+            } else if self.mascot.is_shrinking() {
+                (
+                    if is_it {
+                        "Foto rimpicciolita!"
+                    } else {
+                        "Photo shrunk!"
+                    },
+                    theme::ACCENT,
+                )
+            } else {
+                (
+                    if is_it {
+                        "Compressione in corso..."
+                    } else {
+                        "Compressing..."
+                    },
+                    theme::BLUE,
+                )
+            };
+            ui.label(RichText::new(phase_text).size(16.0).strong().color(phase_color));
+            if let Some(current) = &self.live.current_file {
+                ui.add(
+                    egui::Label::new(RichText::new(current).small().color(theme::MUTED))
+                        .truncate(),
+                );
+            }
+        });
+
+        ui.add_space(12.0);
+
+        let card_frame = || {
+            egui::Frame::new()
+                .fill(Color32::from_rgb(20, 28, 61))
+                .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
+                .corner_radius(12)
+                .inner_margin(12)
+        };
+
+        // Card 1: Loader carino con percentuale, barra arrotondata, ETA e velocità.
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{pct}%"))
+                        .size(26.0)
+                        .strong()
+                        .color(theme::ACCENT),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(format!("{done} / {total} {}", t.images_word))
+                                .strong()
+                                .color(theme::TEXT),
+                        );
+                        let left_label = if is_it {
+                            if remaining_count == 1 {
+                                "Manca 1 foto".to_string()
+                            } else {
+                                format!("Mancano {remaining_count} foto")
+                            }
+                        } else if remaining_count == 1 {
+                            "1 photo left".to_string()
+                        } else {
+                            format!("{remaining_count} photos left")
+                        };
+                        ui.label(RichText::new(left_label).small().color(theme::MUTED));
+                    });
+                });
+            });
+
+            ui.add_space(8.0);
+            let bar_height = 10.0;
+            let (rect, _) = ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), bar_height),
+                egui::Sense::hover(),
+            );
+            let painter = ui.painter();
+            let radius = bar_height * 0.5;
+            painter.rect_filled(rect, radius, theme::SURFACE);
+            if progress > 0.0 {
+                let fill_w = (rect.width() * progress).max(bar_height);
+                let fill_rect =
+                    egui::Rect::from_min_size(rect.min, Vec2::new(fill_w.min(rect.width()), bar_height));
+                painter.rect_filled(fill_rect, radius, theme::ACCENT);
+            }
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if let Some(started) = self.work_started {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    let elapsed_label = if is_it {
+                        format!("Trascorso: {}", format_eta(elapsed))
+                    } else {
+                        format!("Elapsed: {}", format_eta(elapsed))
+                    };
+                    ui.label(RichText::new(elapsed_label).small().color(theme::MUTED));
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if done > 0 && done < total {
+                            let remaining_secs =
+                                (elapsed / done as f64) * (total - done) as f64;
+                            let eta_label = if is_it {
+                                format!("~{} rimasti", format_eta(remaining_secs))
+                            } else {
+                                format!("~{} left", format_eta(remaining_secs))
+                            };
+                            ui.label(RichText::new(eta_label).small().strong().color(theme::BLUE));
+                        } else if done > 0 && elapsed > 0.1 {
+                            let speed = done as f64 / elapsed;
+                            ui.label(
+                                RichText::new(format!("{speed:.1} foto/s"))
+                                    .small()
+                                    .color(theme::BLUE),
+                            );
+                        }
+                    });
+                }
+            });
+        });
+
+        ui.add_space(8.0);
+
+        // Card 2: Dati di compressione in tempo reale.
+        card_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(if is_it {
+                    "COMPRESSIONE IN TEMPO REALE"
+                } else {
+                    "LIVE COMPRESSION"
+                })
+                .small()
+                .strong()
+                .color(theme::MUTED),
+            );
+            ui.add_space(4.0);
+            if self.live.succeeded > 0 {
+                let saved = self.live.input as i128 - self.live.output as i128;
+                let saved_pct = savings_percent(self.live.input, self.live.output);
+                let save_color = if self.live.output <= self.live.input {
+                    theme::ACCENT
+                } else {
+                    theme::WARNING
+                };
+                ui.label(
+                    RichText::new(format!("{} · {:.1}%", format_savings(saved), saved_pct))
+                        .size(20.0)
+                        .strong()
+                        .color(save_color),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{} → {}",
+                        format_bytes(self.live.input),
+                        format_bytes(self.live.output)
+                    ))
+                    .color(theme::BLUE),
+                );
+
+                // Mini barra visiva Prima -> Dopo
+                if self.live.input > 0 {
+                    ui.add_space(6.0);
+                    let ratio = (self.live.output as f32 / self.live.input as f32).clamp(0.02, 1.0);
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), 6.0),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, 3.0, theme::SURFACE);
+                    let out_rect = egui::Rect::from_min_size(
+                        rect.min,
+                        Vec2::new(rect.width() * ratio, rect.height()),
+                    );
+                    painter.rect_filled(out_rect, 3.0, theme::BLUE);
+                }
+            } else {
+                ui.label(
+                    RichText::new(if is_it {
+                        "In attesa della prima foto..."
+                    } else {
+                        "Waiting for first photo..."
+                    })
+                    .small()
+                    .color(theme::MUTED),
+                );
+            }
+
+            if self.live.failed > 0 {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("{} {}", self.live.failed, t.errors_word))
+                        .small()
+                        .strong()
+                        .color(theme::DANGER),
+                );
+            }
+        });
+
+        // Card 3: Risultato dell'ultima foto completata.
+        if let Some((name, in_bytes, out_bytes)) = &self.live.last_completed {
+            ui.add_space(8.0);
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(if is_it { "ULTIMA FOTO" } else { "LAST PHOTO" })
+                        .small()
+                        .strong()
+                        .color(theme::MUTED),
+                );
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(RichText::new(name).strong().color(theme::TEXT)).truncate(),
+                );
+                let pct_one = savings_percent(*in_bytes, *out_bytes);
+                let col = if out_bytes <= in_bytes {
+                    theme::ACCENT
+                } else {
+                    theme::WARNING
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{} → {}",
+                            format_bytes(*in_bytes),
+                            format_bytes(*out_bytes)
+                        ))
+                        .small()
+                        .color(theme::BLUE),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(format!("{pct_one:.1}%"))
+                                .small()
+                                .strong()
+                                .color(col),
+                        );
+                    });
+                });
+            });
+        }
+
+        if self.work_rx.is_some() {
+            ui.add_space(12.0);
+            let cancel_requested = self.cancel.load(Ordering::Relaxed);
+            if ui
+                .add_enabled(
+                    !cancel_requested,
+                    egui::Button::new(t.stop_after_current)
+                        .min_size(Vec2::new(ui.available_width(), 38.0)),
+                )
+                .clicked()
+            {
+                self.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     fn status_bar(&mut self, ctx: &egui::Context, blocked: bool) {
         let t = i18n::get(self.settings.language);
         egui::TopBottomPanel::bottom("status")
@@ -1495,7 +1813,7 @@ impl CompressorApp {
                                     "{} / {} {}{eta}",
                                     self.completed, total, t.images_word
                                 ))
-                                .desired_width(ui.available_width() - 270.0),
+                                .desired_width((ui.available_width() - 270.0).max(120.0)),
                         );
                         if ui
                             .add_enabled(
@@ -1861,14 +2179,26 @@ impl eframe::App for CompressorApp {
             || self.close_after_work;
         self.toolbar(ctx, blocked);
         self.status_bar(ctx, blocked);
+        let show_live_panel = self.work_rx.is_some() || self.mascot.is_active();
+        let side_frame = if show_live_panel {
+            egui::Frame::new()
+                .fill(MASCOT_BG)
+                .inner_margin(theme::PADDING)
+        } else {
+            theme::panel_frame()
+        };
         egui::SidePanel::right("settings")
             .exact_width(340.0)
             .resizable(false)
-            .frame(theme::panel_frame())
+            .frame(side_frame)
             .show(ctx, |ui| {
-                ui.add_enabled_ui(!blocked, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
-                });
+                if show_live_panel {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.live_conversion_panel(ui));
+                } else {
+                    ui.add_enabled_ui(!blocked, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.settings_panel(ui));
+                    });
+                }
             });
         self.central_panel(ctx, blocked);
         self.popups(ctx);

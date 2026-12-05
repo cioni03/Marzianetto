@@ -1,8 +1,8 @@
 //! Palette e geometria condivise: un'unica scala di spaziatura per tutta la UI.
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
-pub const BACKGROUND: Color32 = Color32::from_rgb(13, 21, 47);
-pub const PANEL: Color32 = Color32::from_rgb(17, 27, 58);
+pub const BACKGROUND: Color32 = Color32::from_rgb(13, 20, 47);
+pub const PANEL: Color32 = Color32::from_rgb(13, 20, 47);
 pub const SURFACE: Color32 = Color32::from_rgb(24, 36, 71);
 pub const BORDER: Color32 = Color32::from_rgb(47, 57, 91);
 pub const ACCENT: Color32 = Color32::from_rgb(252, 100, 147);

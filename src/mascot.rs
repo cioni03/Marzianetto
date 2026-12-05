@@ -1,12 +1,14 @@
+use crate::theme;
 use eframe::egui::{self, Color32, TextureHandle, Vec2};
-use image::{codecs::gif::GifDecoder, AnimationDecoder};
+use image::{codecs::gif::GifDecoder, AnimationDecoder, RgbaImage};
 use std::{
+    collections::VecDeque,
     io::Cursor,
     time::{Duration, Instant},
 };
 
-/// Sfondo esatto delle due GIF (#0D122C) per integrarle senza stacco visivo.
-pub const MASCOT_BG: Color32 = Color32::from_rgb(0x0D, 0x12, 0x2C);
+/// Sfondo esatto delle due GIF (#0D142F), allineato a `theme::PANEL` e `theme::BACKGROUND`.
+pub const MASCOT_BG: Color32 = theme::PANEL;
 
 const WORKING_GIF: &[u8] = include_bytes!("../packaging/assets/marzianetto_1.gif");
 const COMPLETED_GIF: &[u8] = include_bytes!("../packaging/assets/marzianetto_2.gif");
@@ -36,7 +38,8 @@ impl GifClip {
                 let (numer, denom) = frame.delay().numer_denom_ms();
                 let raw_ms = numer as f64 / denom.max(1) as f64;
                 let ms = (raw_ms / speed).round().max(24.0) as u64;
-                let rgba = frame.into_buffer();
+                let mut rgba = frame.into_buffer();
+                clear_border_background(&mut rgba);
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 let image = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
                 let texture = ctx.load_texture(
@@ -211,6 +214,66 @@ impl MascotPlayer {
         };
 
         ui.add(egui::Image::new((frame.texture.id(), Vec2::splat(size))));
+    }
+}
+
+/// Rende trasparente lo sfondo esterno della GIF connesso ai bordi (incluso il
+/// leggero dithering intorno a `#0D142F`), eliminando qualsiasi stacco rettangolare
+/// senza intaccare i pixel scuri interni (come gli occhi del marzianetto).
+fn clear_border_background(img: &mut RgbaImage) {
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    if w == 0 || h == 0 {
+        return;
+    }
+    let bg = MASCOT_BG;
+    let is_bg = |p: [u8; 4]| -> bool {
+        if p[3] == 0 {
+            return true;
+        }
+        let dr = p[0] as i32 - bg.r() as i32;
+        let dg = p[1] as i32 - bg.g() as i32;
+        let db = p[2] as i32 - bg.b() as i32;
+        dr * dr + dg * dg + db * db <= 20 * 20
+    };
+
+    let mut visited = vec![false; w * h];
+    let mut queue = VecDeque::new();
+    let push_if_bg = |x: usize,
+                      y: usize,
+                      img: &RgbaImage,
+                      visited: &mut [bool],
+                      queue: &mut VecDeque<(usize, usize)>| {
+        let idx = y * w + x;
+        if !visited[idx] && is_bg(img.get_pixel(x as u32, y as u32).0) {
+            visited[idx] = true;
+            queue.push_back((x, y));
+        }
+    };
+
+    for x in 0..w {
+        push_if_bg(x, 0, img, &mut visited, &mut queue);
+        push_if_bg(x, h - 1, img, &mut visited, &mut queue);
+    }
+    for y in 0..h {
+        push_if_bg(0, y, img, &mut visited, &mut queue);
+        push_if_bg(w - 1, y, img, &mut visited, &mut queue);
+    }
+
+    while let Some((x, y)) = queue.pop_front() {
+        img.get_pixel_mut(x as u32, y as u32).0 = [0, 0, 0, 0];
+        if x > 0 {
+            push_if_bg(x - 1, y, img, &mut visited, &mut queue);
+        }
+        if x + 1 < w {
+            push_if_bg(x + 1, y, img, &mut visited, &mut queue);
+        }
+        if y > 0 {
+            push_if_bg(x, y - 1, img, &mut visited, &mut queue);
+        }
+        if y + 1 < h {
+            push_if_bg(x, y + 1, img, &mut visited, &mut queue);
+        }
     }
 }
 

@@ -3,7 +3,7 @@ use crate::{
     i18n,
     importer::{self, ImportEvent},
     integration,
-    mascot::{MascotPlayer, MASCOT_BG},
+    mascot::MascotPlayer,
     model::{format_bytes, format_savings, savings_percent, CompressionResult, Source},
     settings::{Destination, Language, OutputFormat, ResizeEdge, Settings},
     theme,
@@ -1561,7 +1561,7 @@ impl CompressorApp {
 
         let card_frame = || {
             egui::Frame::new()
-                .fill(Color32::from_rgb(20, 28, 61))
+                .fill(theme::SURFACE)
                 .stroke(egui::Stroke::new(1.0_f32, theme::BORDER))
                 .corner_radius(12)
                 .inner_margin(12)
@@ -2180,17 +2180,10 @@ impl eframe::App for CompressorApp {
         self.toolbar(ctx, blocked);
         self.status_bar(ctx, blocked);
         let show_live_panel = self.work_rx.is_some() || self.mascot.is_active();
-        let side_frame = if show_live_panel {
-            egui::Frame::new()
-                .fill(MASCOT_BG)
-                .inner_margin(theme::PADDING)
-        } else {
-            theme::panel_frame()
-        };
         egui::SidePanel::right("settings")
             .exact_width(340.0)
             .resizable(false)
-            .frame(side_frame)
+            .frame(theme::panel_frame())
             .show(ctx, |ui| {
                 if show_live_panel {
                     egui::ScrollArea::vertical().show(ui, |ui| self.live_conversion_panel(ui));

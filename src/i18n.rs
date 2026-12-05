@@ -68,6 +68,7 @@ pub struct Strings {
     pub drop_title: &'static str,
     pub drop_subtitle: &'static str,
     pub choose_images: &'static str,
+    pub choose_folder: &'static str,
     pub fetch_from_web: &'static str,
 
     // Table headers & rows
@@ -238,6 +239,7 @@ const IT: Strings = Strings {
     drop_title: "Trascina le tue immagini qui",
     drop_subtitle: "Trascina qui immagini o intere cartelle",
     choose_images: "Scegli immagini",
+    choose_folder: "Scegli cartella",
     fetch_from_web: "Recupera da pagina web",
 
     col_photo: "Foto",
@@ -409,6 +411,7 @@ const EN: Strings = Strings {
     drop_title: "Drop your images here",
     drop_subtitle: "Drag images or entire folders here",
     choose_images: "Choose images",
+    choose_folder: "Choose folder",
     fetch_from_web: "Fetch from web page",
 
     col_photo: "Photo",

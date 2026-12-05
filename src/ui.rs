@@ -3,7 +3,7 @@ use crate::{
     i18n,
     importer::{self, ImportEvent},
     integration,
-    mascot::MascotPlayer,
+    mascot::{IdleMascot, MascotPlayer},
     model::{format_bytes, format_savings, savings_percent, CompressionResult, Source},
     settings::{Destination, Language, OutputFormat, ResizeEdge, Settings},
     theme,
@@ -104,6 +104,7 @@ pub struct CompressorApp {
     integration_rx: Option<Receiver<(bool, Result<String, String>)>>,
     integration_message: Option<String>,
     mascot: MascotPlayer,
+    idle_mascot: IdleMascot,
     live: LiveStats,
     #[cfg(target_os = "macos")]
     updater: crate::updater::Updater,
@@ -170,6 +171,7 @@ impl CompressorApp {
             integration_rx: None,
             integration_message: None,
             mascot: MascotPlayer::default(),
+            idle_mascot: IdleMascot::default(),
             live: LiveStats::default(),
             #[cfg(target_os = "macos")]
             updater,
@@ -2113,20 +2115,27 @@ impl CompressorApp {
             .show(ui, |ui| {
                 ui.set_min_size(Vec2::new(ui.available_width(), (height - 48.0).max(200.0)));
                 ui.vertical_centered(|ui| {
-                    ui.add_space((height * 0.2).max(16.0));
-                    ui.horizontal(|ui| {
-                        ui.add_space((ui.available_width() - 64.0) / 2.0);
-                        theme::logo(ui, &self.logo, 64.0);
-                    });
-                    ui.add_space(16.0);
+                    ui.add_space(((height - 390.0) * 0.35).max(8.0));
+                    self.idle_mascot.show(ui, 156.0);
+                    ui.add_space(10.0);
                     ui.label(RichText::new(t.drop_title).size(26.0).strong());
                     ui.label(RichText::new(t.drop_subtitle).color(theme::MUTED));
-                    ui.add_space(theme::GAP);
+                    ui.add_space(theme::GAP * 1.5);
                     if ui
                         .add_enabled(!blocked, theme::primary(t.choose_images))
                         .clicked()
                     {
                         self.choose(false);
+                    }
+                    ui.add_space(theme::GAP);
+                    if ui
+                        .add_enabled(
+                            !blocked,
+                            egui::Button::new(t.choose_folder).min_size(Vec2::new(190.0, 36.0)),
+                        )
+                        .clicked()
+                    {
+                        self.choose(true);
                     }
                     ui.add_space(theme::GAP);
                     if ui
@@ -2138,7 +2147,7 @@ impl CompressorApp {
                     {
                         self.web.open = true;
                     }
-                    ui.add_space(16.0);
+                    ui.add_space(14.0);
                     ui.label(
                         RichText::new("JPEG · PNG · WebP · BMP · GIF · TIFF")
                             .small()

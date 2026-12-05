@@ -12,10 +12,13 @@ pub const MASCOT_BG: Color32 = theme::PANEL;
 
 const WORKING_GIF: &[u8] = include_bytes!("../packaging/assets/marzianetto_1.gif");
 const COMPLETED_GIF: &[u8] = include_bytes!("../packaging/assets/marzianetto_2.gif");
+const IDLE_GIF: &[u8] = include_bytes!("../packaging/assets/marzianetto_3.gif");
 
-/// Moltiplicatori di velocità: rendono lo sparo e il rimpicciolimento scattanti e leggibili.
+/// Moltiplicatori di velocità: rendono lo sparo, il rimpicciolimento e l'idle scattanti e leggibili.
 const WORKING_SPEED: f64 = 2.4;
 const COMPLETED_SPEED: f64 = 2.8;
+const IDLE_SPEED: f64 = 1.8;
+const IDLE_PAUSE: Duration = Duration::from_secs(4);
 
 struct GifFrame {
     texture: TextureHandle,
@@ -217,6 +220,80 @@ impl MascotPlayer {
     }
 }
 
+/// Riproduce `marzianetto_3.gif` nello stato vuoto: un giro completo velocizzato
+/// seguito da una pausa di 4 secondi prima di ripartire.
+pub struct IdleMascot {
+    clip: Option<GifClip>,
+    frame_index: usize,
+    paused_until: Option<Instant>,
+    frame_started: Instant,
+}
+
+impl Default for IdleMascot {
+    fn default() -> Self {
+        Self {
+            clip: None,
+            frame_index: 0,
+            paused_until: None,
+            frame_started: Instant::now(),
+        }
+    }
+}
+
+impl IdleMascot {
+    pub fn show(&mut self, ui: &mut egui::Ui, size: f32) {
+        let ctx = ui.ctx().clone();
+        if self.clip.is_none() {
+            self.clip = Some(GifClip::decode(&ctx, "mascot-idle", IDLE_GIF, IDLE_SPEED));
+            self.frame_started = Instant::now();
+        }
+        let Some(clip) = self.clip.as_ref() else {
+            return;
+        };
+        if clip.frames.is_empty() {
+            return;
+        }
+
+        let now = Instant::now();
+        if let Some(until) = self.paused_until {
+            if now >= until {
+                self.paused_until = None;
+                self.frame_index = 0;
+                self.frame_started = now;
+            } else {
+                let remaining = until.saturating_duration_since(now);
+                ctx.request_repaint_after(remaining.max(Duration::from_millis(50)));
+            }
+        }
+
+        if self.paused_until.is_none() {
+            loop {
+                let idx = self.frame_index.min(clip.frames.len() - 1);
+                let duration = clip.frames[idx].duration;
+                let elapsed = self.frame_started.elapsed();
+                if elapsed < duration {
+                    let remaining = duration.saturating_sub(elapsed);
+                    ctx.request_repaint_after(remaining.max(Duration::from_millis(16)));
+                    break;
+                }
+                self.frame_started += duration;
+                if idx + 1 < clip.frames.len() {
+                    self.frame_index = idx + 1;
+                } else {
+                    // Fine del ciclo: torna al primo fotogramma e aspetta 4 secondi.
+                    self.frame_index = 0;
+                    self.paused_until = Some(Instant::now() + IDLE_PAUSE);
+                    ctx.request_repaint_after(IDLE_PAUSE);
+                    break;
+                }
+            }
+        }
+
+        let frame = &clip.frames[self.frame_index.min(clip.frames.len() - 1)];
+        ui.add(egui::Image::new((frame.texture.id(), Vec2::splat(size))));
+    }
+}
+
 /// Rende trasparente lo sfondo esterno della GIF connesso ai bordi (incluso il
 /// leggero dithering intorno a `#0D142F`), eliminando qualsiasi stacco rettangolare
 /// senza intaccare i pixel scuri interni (come gli occhi del marzianetto).
@@ -286,8 +363,10 @@ mod tests {
         let ctx = egui::Context::default();
         let working = GifClip::decode(&ctx, "test-working", WORKING_GIF, WORKING_SPEED);
         let completed = GifClip::decode(&ctx, "test-completed", COMPLETED_GIF, COMPLETED_SPEED);
+        let idle = GifClip::decode(&ctx, "test-idle", IDLE_GIF, IDLE_SPEED);
         assert!(working.frames.len() > 1);
         assert!(completed.frames.len() > 1);
+        assert!(idle.frames.len() > 1);
     }
 
     #[test]

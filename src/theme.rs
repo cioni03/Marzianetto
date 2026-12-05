@@ -23,6 +23,7 @@ pub fn apply(ctx: &egui::Context) {
     style.spacing.interact_size.y = 34.0;
     style.spacing.slider_width = 210.0;
     style.visuals.override_text_color = Some(TEXT);
+    style.visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     style.visuals.panel_fill = BACKGROUND;
     style.visuals.window_fill = PANEL;
     style.visuals.extreme_bg_color = BACKGROUND;

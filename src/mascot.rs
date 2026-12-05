@@ -178,7 +178,11 @@ impl MascotPlayer {
                 break;
             }
 
-            self.frame_started += duration;
+            if elapsed > Duration::from_secs(2) {
+                self.frame_started = Instant::now();
+            } else {
+                self.frame_started += duration;
+            }
             match self.phase {
                 MascotPhase::Idle => return,
                 MascotPhase::WorkingLoop => {
@@ -276,7 +280,11 @@ impl IdleMascot {
                     ctx.request_repaint_after(remaining.max(Duration::from_millis(16)));
                     break;
                 }
-                self.frame_started += duration;
+                if elapsed > Duration::from_secs(2) {
+                    self.frame_started = Instant::now();
+                } else {
+                    self.frame_started += duration;
+                }
                 if idx + 1 < clip.frames.len() {
                     self.frame_index = idx + 1;
                 } else {

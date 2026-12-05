@@ -1582,7 +1582,7 @@ impl CompressorApp {
             );
             let painter = ui.painter();
             let radius = bar_height * 0.5;
-            painter.rect_filled(rect, radius, theme::SURFACE);
+            painter.rect_filled(rect, radius, theme::BACKGROUND);
             if progress > 0.0 {
                 let fill_w = (rect.width() * progress).max(bar_height);
                 let fill_rect =
@@ -1661,7 +1661,7 @@ impl CompressorApp {
                         egui::Sense::hover(),
                     );
                     let painter = ui.painter();
-                    painter.rect_filled(rect, 3.0, theme::SURFACE);
+                    painter.rect_filled(rect, 3.0, theme::BACKGROUND);
                     let out_rect = egui::Rect::from_min_size(
                         rect.min,
                         Vec2::new(rect.width() * ratio, rect.height()),
@@ -1747,45 +1747,14 @@ impl CompressorApp {
     }
 
     fn status_bar(&mut self, ctx: &egui::Context, blocked: bool) {
+        if self.work_rx.is_some() {
+            return;
+        }
         let t = i18n::get(self.settings.language);
         egui::TopBottomPanel::bottom("status")
             .frame(theme::panel_frame())
             .show(ctx, |ui| {
-                if self.work_rx.is_some() {
-                    ui.horizontal(|ui| {
-                        let total = self.run_total.max(1);
-                        let progress = self.completed as f32 / total as f32;
-                        let eta = self
-                            .work_started
-                            .filter(|_| self.completed > 0 && self.completed < total)
-                            .map(|started| {
-                                let elapsed = started.elapsed().as_secs_f64();
-                                let remaining = (elapsed / self.completed as f64)
-                                    * (total - self.completed) as f64;
-                                format!(" · ~{}", format_eta(remaining))
-                            })
-                            .unwrap_or_default();
-                        ui.add(
-                            egui::ProgressBar::new(progress)
-                                .fill(theme::ACCENT)
-                                .text(format!(
-                                    "{} / {} {}{eta}",
-                                    self.completed, total, t.images_word
-                                ))
-                                .desired_width((ui.available_width() - 270.0).max(120.0)),
-                        );
-                        if ui
-                            .add_enabled(
-                                !self.cancel.load(Ordering::Relaxed),
-                                egui::Button::new(t.stop_after_current),
-                            )
-                            .clicked()
-                        {
-                            self.cancel.store(true, Ordering::Relaxed);
-                        }
-                    });
-                } else {
-                    ui.horizontal(|ui| {
+                ui.horizontal(|ui| {
                         let replaced = self.rows.iter().any(|row| row.replaced);
                         let valid = self.settings.validate().is_ok();
                         let selected_count = self.rows.iter().filter(|r| r.selected).count();
@@ -1898,7 +1867,6 @@ impl CompressorApp {
                             }
                         }
                     });
-                }
                 if let Some(summary) = &self.summary {
                     ui.add_space(theme::GAP);
                     ui.columns(3, |columns| {
@@ -2354,7 +2322,11 @@ mod tests {
             let ctx = egui::Context::default();
             let cc = eframe::CreationContext::_new_kittest(ctx.clone());
             let mut app = CompressorApp::new(&cc, Vec::new());
-            app.settings.destination = destination;
+            app.settings = Settings {
+                language: Language::It,
+                destination,
+                ..Settings::default()
+            };
             let mut labels: Vec<String> = Vec::new();
             for _ in 0..3 {
                 let output = ctx.run(
@@ -2382,9 +2354,9 @@ mod tests {
                     .collect();
             }
             match expected {
-                Some(label) => assert!(
-                    labels.iter().any(|label| label == label),
-                    "manca «{label}» con {destination:?}"
+                Some(expected_label) => assert!(
+                    labels.iter().any(|label| label == expected_label),
+                    "manca «{expected_label}» con {destination:?}"
                 ),
                 // Senza campo, nemmeno il valore del suffisso deve comparire
                 // nel pannello (la descrizione cita solo «_converted»).
@@ -2429,7 +2401,10 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
-        app.settings.language = Language::It;
+        app.settings = Settings {
+            language: Language::It,
+            ..Settings::default()
+        };
         // Panoramica, quadrata e verticale: le righe si adattano a ciascuna.
         for (n, dimensions) in [(300, 70), (64, 64), (100, 200)].into_iter().enumerate() {
             let texture = ctx.load_texture(
@@ -2541,7 +2516,10 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
-        app.settings.language = Language::It;
+        app.settings = Settings {
+            language: Language::It,
+            ..Settings::default()
+        };
         let texture = ctx.load_texture(
             "test-preview",
             egui::ColorImage::new([1, 1], egui::Color32::BLACK),
@@ -2622,7 +2600,10 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
-        app.settings.language = Language::It;
+        app.settings = Settings {
+            language: Language::It,
+            ..Settings::default()
+        };
         app.web.open = true;
         app.web.push_item_for_tests(crate::web::WebImage {
             url: url::Url::parse("https://esempio.it/foto-1920x1080.jpg").unwrap(),
@@ -2719,7 +2700,10 @@ mod tests {
         let ctx = egui::Context::default();
         let cc = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = CompressorApp::new(&cc, Vec::new());
-        app.settings.language = Language::It;
+        app.settings = Settings {
+            language: Language::It,
+            ..Settings::default()
+        };
         for i in 0..5 {
             let texture = ctx.load_texture(
                 format!("test-multi-{i}"),

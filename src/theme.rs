@@ -1,5 +1,6 @@
 //! Palette e geometria condivise: un'unica scala di spaziatura per tutta la UI.
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
+use std::sync::OnceLock;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(13, 20, 47);
 pub const PANEL: Color32 = Color32::from_rgb(13, 20, 47);
@@ -85,7 +86,7 @@ fn install_fonts(ctx: &egui::Context) {
     if let Some(cjk_bytes) = load_system_cjk_font() {
         fonts
             .font_data
-            .insert("system-cjk".into(), egui::FontData::from_owned(cjk_bytes).into());
+            .insert("system-cjk".into(), egui::FontData::from_static(cjk_bytes).into());
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts
                 .families
@@ -97,26 +98,32 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-fn load_system_cjk_font() -> Option<Vec<u8>> {
-    const CANDIDATES: &[&str] = &[
-        #[cfg(target_os = "macos")]
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        #[cfg(target_os = "macos")]
-        "/System/Library/Fonts/STHeiti Light.ttc",
-        #[cfg(target_os = "macos")]
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        #[cfg(target_os = "windows")]
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        #[cfg(target_os = "windows")]
-        "C:\\Windows\\Fonts\\simsun.ttc",
-        #[cfg(target_os = "linux")]
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        #[cfg(target_os = "linux")]
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        #[cfg(target_os = "linux")]
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-    ];
-    CANDIDATES.iter().find_map(|path| std::fs::read(path).ok())
+fn load_system_cjk_font() -> Option<&'static [u8]> {
+    static CJK_FONT: OnceLock<Option<&'static [u8]>> = OnceLock::new();
+    *CJK_FONT.get_or_init(|| {
+        const CANDIDATES: &[&str] = &[
+            #[cfg(target_os = "macos")]
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            #[cfg(target_os = "macos")]
+            "/System/Library/Fonts/STHeiti Light.ttc",
+            #[cfg(target_os = "macos")]
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            #[cfg(target_os = "windows")]
+            "C:\\Windows\\Fonts\\msyh.ttc",
+            #[cfg(target_os = "windows")]
+            "C:\\Windows\\Fonts\\simsun.ttc",
+            #[cfg(target_os = "linux")]
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            #[cfg(target_os = "linux")]
+            "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+            #[cfg(target_os = "linux")]
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        ];
+        CANDIDATES.iter().find_map(|path| {
+            let bytes = std::fs::read(path).ok()?;
+            Some(&*Box::leak(bytes.into_boxed_slice()))
+        })
+    })
 }
 
 pub fn panel_frame() -> egui::Frame {

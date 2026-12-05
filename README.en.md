@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="packaging/assets/marzianetto_3.gif" alt="marzianetto" width="180">
+</p>
+
 # marzianetto
 
 Compress, resize and convert images with a lightweight desktop app for macOS, Windows and Linux.
@@ -17,7 +21,7 @@ Compress, resize and convert images with a lightweight desktop app for macOS, Wi
 - Save copies beside the originals, in a separate folder, or replace the originals after confirmation.
 - Remove image metadata, including EXIF/GPS and color profiles. This privacy option is enabled by default.
 - Review progress, per-file results and total space saved, and use keyboard shortcuts (`⌘/Ctrl+A`, `⌘/Ctrl+Enter`, `Delete`/`Backspace`, `Esc`).
-- Switch UI language (**English** / **Italiano**, English fallback), configure startup update checks, and add/remove the system context menu from the **Preferences** popup.
+- Switch UI language (**English**, **Italiano**, **Español**, **Deutsch**, **Français**, **Português**, **Русский**, **中文**, managed via JSON files in `locales/`, English fallback), configure startup update checks, and add/remove the system context menu from the **Preferences** popup.
 
 Settings are saved automatically. Image processing runs locally on your computer.
 

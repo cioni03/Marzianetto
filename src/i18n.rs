@@ -1,518 +1,242 @@
 use crate::settings::Language;
+use std::sync::OnceLock;
 
-pub struct Strings {
-    // Toolbar
-    pub add_images: &'static str,
-    pub add_folder: &'static str,
-    pub from_web: &'static str,
-    pub app_menu: &'static str,
-    pub clear_list: &'static str,
-    pub messages_btn: &'static str,
+macro_rules! define_strings {
+    ($($(#[cfg_attr($($attr:tt)*)])* $field:ident),* $(,)?) => {
+        pub struct Strings {
+            $(
+                $(#[cfg_attr($($attr)*)])*
+                pub $field: &'static str,
+            )*
+        }
 
-    // Settings sidebar
-    pub settings_heading: &'static str,
-    pub settings_auto_saved: &'static str,
-    pub card_convert_title: &'static str,
-    pub keep_original_format_hint: &'static str,
-    pub transparency_hint: &'static str,
+        #[derive(serde::Deserialize)]
+        struct RawStrings {
+            $($field: String,)*
+        }
 
-    pub card_compress_title: &'static str,
-    pub compression_level: &'static str,
-    pub quality_label: &'static str,
-    pub hint_orig_format: &'static str,
-    pub hint_png: &'static str,
-    pub hint_fixed_quality: &'static str,
-    pub hint_jpeg: &'static str,
-    pub hint_avif: &'static str,
-    pub hint_default_quality: &'static str,
-    pub skip_if_larger: &'static str,
-    pub skip_if_larger_tip: &'static str,
-    pub encode_only_hint: &'static str,
-
-    pub card_size_title: &'static str,
-    pub long_edge: &'static str,
-    pub short_edge: &'static str,
-    pub max_dimension: &'static str,
-    pub resize_hint: &'static str,
-
-    pub card_dest_title: &'static str,
-    pub dest_sibling: &'static str,
-    pub dest_same: &'static str,
-    pub dest_replace: &'static str,
-    pub dest_sibling_hint: &'static str,
-    pub dest_same_hint: &'static str,
-    pub dest_replace_hint: &'static str,
-    pub file_suffix: &'static str,
-    pub example_prefix: &'static str,
-    pub original_ext: &'static str,
-
-    pub card_privacy_title: &'static str,
-    pub strip_on_hint: &'static str,
-    pub strip_off_hint: &'static str,
-
-    // Central panel & table
-    pub your_images: &'static str,
-    pub selected_suffix: &'static str,
-    pub remove_selected_prefix: &'static str,
-    pub remove_selected_tip: &'static str,
-    pub deselect: &'static str,
-    pub select_all: &'static str,
-    pub select_all_tip_prefix: &'static str,
-    pub filter_hint: &'static str,
-    pub clear_filter: &'static str,
-    pub files_word: &'static str,
-    pub drag_hint: &'static str,
-    pub no_filter_match: &'static str,
-
-    // Empty state
-    pub drop_title: &'static str,
-    pub drop_subtitle: &'static str,
-    pub choose_images: &'static str,
-    pub choose_folder: &'static str,
-    pub fetch_from_web: &'static str,
-
-    // Table headers & rows
-    pub col_photo: &'static str,
-    pub col_name: &'static str,
-    pub col_format: &'static str,
-    pub col_original: &'static str,
-    pub col_output: &'static str,
-    pub col_savings: &'static str,
-    pub sort_tip: &'static str,
-    pub select_all_cb: &'static str,
-    pub deselect_all_cb: &'static str,
-    pub status_ready: &'static str,
-    pub status_working: &'static str,
-    pub status_error: &'static str,
-    pub status_warning: &'static str,
-    pub replaced_preview_note: &'static str,
-    pub remove_row_tip: &'static str,
-    pub wait_processing_tip: &'static str,
-    pub reveal_row_tip: &'static str,
-
-    // Status bar & summary
-    pub stop_after_current: &'static str,
-    pub enable_operation_hint: &'static str,
-    pub importing_previews: &'static str,
-    pub selecting_files: &'static str,
-    pub originals_replaced_hint: &'static str,
-    pub images_word: &'static str,
-    pub resize_active: &'static str,
-    pub original_dimensions: &'static str,
-    pub open_results_folder: &'static str,
-    pub summary_interrupted: &'static str,
-    pub summary_completed: &'static str,
-    pub summary_before_after: &'static str,
-    pub summary_total_savings: &'static str,
-    pub errors_word: &'static str,
-    pub retained_note: &'static str,
-    pub replaced_note: &'static str,
-    pub run_selected_tip_prefix: &'static str,
-    pub run_all_tip_prefix: &'static str,
-
-    // App Preferences / Menu popup
-    pub prefs_title: &'static str,
-    pub prefs_language_title: &'static str,
-    pub prefs_language_hint: &'static str,
-    pub prefs_updates_title: &'static str,
-    pub prefs_check_updates: &'static str,
-    pub prefs_updates_on_hint: &'static str,
-    pub prefs_updates_off_hint: &'static str,
-    pub prefs_check_now: &'static str,
-    pub prefs_checking: &'static str,
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub prefs_updates_desktop_note: &'static str,
-    pub prefs_context_title: &'static str,
-    pub prefs_context_installed: &'static str,
-    pub prefs_context_not_installed: &'static str,
-    pub prefs_context_note: &'static str,
-    pub prefs_context_install: &'static str,
-    pub prefs_context_reinstall: &'static str,
-    pub prefs_context_remove: &'static str,
-    pub close: &'static str,
-
-    // Other modals
-    pub close_prompt_title: &'static str,
-    pub close_prompt_body: &'static str,
-    pub close_prompt_continue: &'static str,
-    pub close_prompt_stop: &'static str,
-    pub folder_prompt_title: &'static str,
-    pub folder_prompt_body: &'static str,
-    pub folder_prompt_subfolders: &'static str,
-    pub folder_prompt_main_only: &'static str,
-    pub cancel: &'static str,
-    pub replace_prompt_title: &'static str,
-    pub replace_prompt_note: &'static str,
-    pub replace_prompt_confirm: &'static str,
-    pub messages_window_title: &'static str,
-    pub drop_busy: &'static str,
-    pub drop_ready: &'static str,
-
-    // Web import dialog
-    pub web_downloading_title: &'static str,
-    pub web_title: &'static str,
-    pub web_subtitle: &'static str,
-    pub web_page_label: &'static str,
-    pub web_analyze: &'static str,
-    pub web_this_page: &'static str,
-    pub web_whole_site: &'static str,
-    pub web_max_pages: &'static str,
-    pub web_min_weight: &'static str,
-    pub web_min_width: &'static str,
-    pub web_min_height: &'static str,
-    pub web_filter_zero_hint: &'static str,
-    pub web_save_in: &'static str,
-    pub web_browse: &'static str,
-    pub web_drag_hint: &'static str,
-    pub web_cancel_import: &'static str,
+        impl From<RawStrings> for Strings {
+            fn from(raw: RawStrings) -> Self {
+                Self {
+                    $($field: Box::leak(raw.$field.into_boxed_str()),)*
+                }
+            }
+        }
+    };
 }
 
-const IT: Strings = Strings {
-    add_images: "+ Immagini",
-    add_folder: "+ Cartella",
-    from_web: "+ Da web",
-    app_menu: "Preferenze",
-    clear_list: "Svuota lista",
-    messages_btn: "Messaggi",
+define_strings!(
+    // Toolbar
+    add_images,
+    add_folder,
+    from_web,
+    app_menu,
+    clear_list,
+    messages_btn,
+    // Settings sidebar
+    settings_heading,
+    settings_auto_saved,
+    card_convert_title,
+    keep_original_format_hint,
+    transparency_hint,
+    card_compress_title,
+    compression_level,
+    quality_label,
+    hint_orig_format,
+    hint_png,
+    hint_fixed_quality,
+    hint_jpeg,
+    hint_avif,
+    hint_default_quality,
+    skip_if_larger,
+    skip_if_larger_tip,
+    encode_only_hint,
+    card_size_title,
+    long_edge,
+    short_edge,
+    max_dimension,
+    resize_hint,
+    card_dest_title,
+    dest_sibling,
+    dest_same,
+    dest_replace,
+    dest_sibling_hint,
+    dest_same_hint,
+    dest_replace_hint,
+    file_suffix,
+    example_prefix,
+    original_ext,
+    card_privacy_title,
+    strip_on_hint,
+    strip_off_hint,
+    // Central panel & table
+    your_images,
+    selected_suffix,
+    remove_selected_prefix,
+    remove_selected_tip,
+    deselect,
+    select_all,
+    select_all_tip_prefix,
+    filter_hint,
+    clear_filter,
+    files_word,
+    drag_hint,
+    no_filter_match,
+    // Empty state
+    drop_title,
+    drop_subtitle,
+    choose_images,
+    choose_folder,
+    fetch_from_web,
+    // Table headers & rows
+    col_photo,
+    col_name,
+    col_format,
+    col_original,
+    col_output,
+    col_savings,
+    sort_tip,
+    select_all_cb,
+    deselect_all_cb,
+    status_ready,
+    status_working,
+    status_error,
+    status_warning,
+    replaced_preview_note,
+    remove_row_tip,
+    wait_processing_tip,
+    reveal_row_tip,
+    // Status bar & summary
+    stop_after_current,
+    enable_operation_hint,
+    importing_previews,
+    selecting_files,
+    originals_replaced_hint,
+    images_word,
+    resize_active,
+    original_dimensions,
+    open_results_folder,
+    summary_interrupted,
+    summary_completed,
+    summary_before_after,
+    summary_total_savings,
+    errors_word,
+    retained_note,
+    replaced_note,
+    run_selected_tip_prefix,
+    run_all_tip_prefix,
+    // Live conversion panel
+    live_completed,
+    live_photo_shrunk,
+    live_compressing,
+    live_left_one,
+    live_left_many_prefix,
+    live_elapsed_prefix,
+    live_eta_suffix,
+    live_photos_per_sec,
+    live_compression_heading,
+    live_waiting_first,
+    live_last_photo,
+    // Dynamic action & format labels
+    action_compress_and_convert,
+    action_compress,
+    action_convert,
+    action_resize,
+    action_process,
+    original_format,
+    // App Preferences / Menu popup
+    prefs_title,
+    prefs_language_title,
+    prefs_language_hint,
+    prefs_updates_title,
+    prefs_check_updates,
+    prefs_updates_on_hint,
+    prefs_updates_off_hint,
+    prefs_check_now,
+    prefs_checking,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    prefs_updates_desktop_note,
+    prefs_context_title,
+    prefs_context_installed,
+    prefs_context_not_installed,
+    prefs_context_note,
+    prefs_context_install,
+    prefs_context_reinstall,
+    prefs_context_remove,
+    close,
+    // Other modals
+    close_prompt_title,
+    close_prompt_body,
+    close_prompt_continue,
+    close_prompt_stop,
+    folder_prompt_title,
+    folder_prompt_body,
+    folder_prompt_subfolders,
+    folder_prompt_main_only,
+    cancel,
+    replace_prompt_title,
+    replace_prompt_note,
+    replace_prompt_confirm,
+    messages_window_title,
+    drop_busy,
+    drop_ready,
+    // Web import dialog
+    web_downloading_title,
+    web_title,
+    web_subtitle,
+    web_page_label,
+    web_analyze,
+    web_this_page,
+    web_whole_site,
+    web_max_pages,
+    web_min_weight,
+    web_min_width,
+    web_min_height,
+    web_filter_zero_hint,
+    web_save_in,
+    web_browse,
+    web_drag_hint,
+    web_cancel_import,
+);
 
-    settings_heading: "Impostazioni",
-    settings_auto_saved: "Preferenze salvate automaticamente",
-    card_convert_title: "Converti formato",
-    keep_original_format_hint: "Ogni immagine mantiene il proprio formato originale.",
-    transparency_hint:
-        "Trasparenza mantenuta dove supportata; altrimenti sfondo bianco automatico.",
-
-    card_compress_title: "Comprimi",
-    compression_level: "Compressione",
-    quality_label: "Qualità",
-    hint_orig_format:
-        "Qualità applicata dove supportata. PNG è senza perdita; BMP/TIFF/GIF hanno qualità fissa.",
-    hint_png: "Senza perdita: veloce 0–33, normale 34–66, massima 67–100.",
-    hint_fixed_quality: "Qualità fissa. Il file potrebbe diventare più grande.",
-    hint_jpeg: "Più qualità, più dettaglio. Trasparenza su bianco.",
-    hint_avif: "Con trasparenza, qualità 100 automatica per il canale alpha.",
-    hint_default_quality: "Più qualità, più dettaglio. Trasparenza conservata.",
-    skip_if_larger: "Mantieni l'originale se più grande",
-    skip_if_larger_tip:
-        "Se il file compresso pesa quanto o più dell'originale, non viene salvato.",
-    encode_only_hint:
-        "Solo codifica del formato: PNG non compresso, WebP lossless; JPEG/AVIF a qualità 100, non necessariamente senza perdita. GIF usa una palette limitata.",
-
-    card_size_title: "Ridimensiona",
-    long_edge: "Lato lungo",
-    short_edge: "Lato corto",
-    max_dimension: "Dimensione massima",
-    resize_hint: "Proporzioni preservate, senza ingrandimenti.",
-
-    card_dest_title: "Dove salvare",
-    dest_sibling: "Cartella separata",
-    dest_same: "Accanto agli originali",
-    dest_replace: "Sostituisci gli originali",
-    dest_sibling_hint:
-        "Crea una sottocartella «<nome cartella>_converted» dove si trovano le immagini, numerata se esiste già. Le sottocartelle vengono riprodotte e i nomi dei file restano invariati.",
-    dest_same_hint: "Crea copie. Gli originali rimangono intatti.",
-    dest_replace_hint: "Irreversibile: richiede conferma. Conserva un backup.",
-    file_suffix: "Suffisso file",
-    example_prefix: "Esempio: foto",
-    original_ext: "estensione originale",
-
-    card_privacy_title: "Rimuovi metadati",
-    strip_on_hint:
-        "Non copia EXIF, GPS, ICC, XMP, commenti o miniature incorporate. Rimuovere ICC può cambiare la resa dei colori.",
-    strip_off_hint:
-        "Conserva EXIF e ICC dove supportati. Altri metadati non sono garantiti: verifica gli avvisi del risultato.",
-
-    your_images: "Le tue immagini",
-    selected_suffix: "selezionate",
-    remove_selected_prefix: "Rimuovi selezionate",
-    remove_selected_tip:
-        "Rimuove tutte le immagini selezionate dalla lista (Backspace / Canc)",
-    deselect: "Deseleziona",
-    select_all: "Seleziona tutte",
-    select_all_tip_prefix: "Seleziona tutte le immagini",
-    filter_hint: "Filtra per nome o formato…",
-    clear_filter: "Pulisci filtro",
-    files_word: "file",
-    drag_hint: "Trascina file o cartelle. Passa su una miniatura per ingrandirla.",
-    no_filter_match: "Nessun file corrisponde al filtro.",
-
-    drop_title: "Trascina le tue immagini qui",
-    drop_subtitle: "Trascina qui immagini o intere cartelle",
-    choose_images: "Scegli immagini",
-    choose_folder: "Scegli cartella",
-    fetch_from_web: "Recupera da pagina web",
-
-    col_photo: "Foto",
-    col_name: "Nome / percorso",
-    col_format: "Formato",
-    col_original: "Originale",
-    col_output: "Output",
-    col_savings: "Risparmio",
-    sort_tip: "Ordina per questa colonna",
-    select_all_cb: "Seleziona tutte",
-    deselect_all_cb: "Deseleziona tutte",
-    status_ready: "In attesa",
-    status_working: "In corso",
-    status_error: "Errore",
-    status_warning: "Avviso",
-    replaced_preview_note: "Anteprima dell'originale, ora sostituito.",
-    remove_row_tip: "Rimuovi dalla lista",
-    wait_processing_tip: "Attendi la fine dell'elaborazione per modificare la lista",
-    reveal_row_tip: "Mostra la cartella del file",
-
-    stop_after_current: "Interrompi dopo i file in corso",
-    enable_operation_hint: "Attiva un'operazione nelle impostazioni.",
-    importing_previews: "Importazione e anteprime…",
-    selecting_files: "Selezione file…",
-    originals_replaced_hint:
-        "Originali sostituiti: svuota e ricarica la lista per un altro ciclo.",
-    images_word: "immagini",
-    resize_active: "Ridimensionamento attivo",
-    original_dimensions: "Dimensioni originali",
-    open_results_folder: "Apri cartella dei risultati",
-    summary_interrupted: "INTERROTTO",
-    summary_completed: "COMPLETATO",
-    summary_before_after: "PRIMA → DOPO",
-    summary_total_savings: "RISPARMIO TOTALE",
-    errors_word: "errori",
-    retained_note:
-        "Alcuni originali sono stati conservati: verifica gli avvisi prima di eliminare file.",
-    replaced_note:
-        "Gli originali elaborati correttamente sono stati sostituiti. Valori negativi indicano un aumento di spazio.",
-    run_selected_tip_prefix: "Elabora solo le immagini selezionate",
-    run_all_tip_prefix: "Avvia elaborazione",
-
-    prefs_title: "Preferenze app",
-    prefs_language_title: "Lingua interfaccia",
-    prefs_language_hint: "Se la lingua di sistema non è disponibile, viene usato l'inglese.",
-    prefs_updates_title: "Aggiornamenti",
-    prefs_check_updates: "Controlla aggiornamenti all'avvio",
-    prefs_updates_on_hint:
-        "All'avvio Marzianetto contatta GitHub per cercare una nuova versione.",
-    prefs_updates_off_hint:
-        "Nessuna connessione all'avvio. Puoi controllare manualmente quando vuoi.",
-    prefs_check_now: "Cerca aggiornamenti adesso",
-    prefs_checking: "Ricerca in corso…",
-    prefs_updates_desktop_note:
-        "L'aggiornamento automatico in-app è disponibile su macOS (.app); su questo sistema puoi scaricare le nuove release da GitHub.",
-    prefs_context_title: "Menu contestuale di sistema",
-    prefs_context_installed: "Installato per questo utente",
-    prefs_context_not_installed: "Non ancora installato",
-    prefs_context_note:
-        "Nessun privilegio amministrativo. Le associazioni predefinite non cambiano. Se sposti l'eseguibile, reinstalla il menu.",
-    prefs_context_install: "Aggiungi al menu contestuale",
-    prefs_context_reinstall: "Reinstalla menu",
-    prefs_context_remove: "Rimuovi",
-    close: "Chiudi",
-
-    close_prompt_title: "Elaborazione in corso",
-    close_prompt_body: "Attendi la fine del file in corso prima di chiudere.",
-    close_prompt_continue: "Continua elaborazione",
-    close_prompt_stop: "Interrompi e chiudi dopo questo file",
-    folder_prompt_title: "Importa cartelle",
-    folder_prompt_body: "Includere le sottocartelle o solo la cartella principale?",
-    folder_prompt_subfolders: "Includi sottocartelle",
-    folder_prompt_main_only: "Solo principale",
-    cancel: "Annulla",
-    replace_prompt_title: "Sostituire gli originali?",
-    replace_prompt_note:
-        "Conserva una copia di backup. Anche file più grandi possono sostituire gli originali.",
-    replace_prompt_confirm: "Conferma sostituzione",
-    messages_window_title: "Messaggi e problemi di importazione",
-    drop_busy: "Attendi il completamento dell'operazione",
-    drop_ready: "Rilascia per aggiungere immagini o cartelle",
-
-    web_downloading_title: "Download in corso",
-    web_title: "Recupera da pagina web",
-    web_subtitle: "Analizza una o più pagine (o siti), scegli le foto e importale.",
-    web_page_label: "Link",
-    web_analyze: "Analizza",
-    web_this_page: "Solo questa pagina",
-    web_whole_site: "Intero sito",
-    web_max_pages: "Pagine max",
-    web_min_weight: "Peso min",
-    web_min_width: "Largh. min",
-    web_min_height: "Alt. min",
-    web_filter_zero_hint: "0 = nessun limite (puoi combinare peso, larghezza e altezza).",
-    web_save_in: "Salva in",
-    web_browse: "Sfoglia…",
-    web_drag_hint: "Trascina sulle miniature per selezionare (con Alt per deselezionare).",
-    web_cancel_import: "Annulla e importa i completati",
-};
-
-const EN: Strings = Strings {
-    add_images: "+ Images",
-    add_folder: "+ Folder",
-    from_web: "+ From web",
-    app_menu: "Preferences",
-    clear_list: "Clear list",
-    messages_btn: "Messages",
-
-    settings_heading: "Settings",
-    settings_auto_saved: "Preferences saved automatically",
-    card_convert_title: "Convert format",
-    keep_original_format_hint: "Each image keeps its original format.",
-    transparency_hint:
-        "Transparency preserved where supported; otherwise composited on white.",
-
-    card_compress_title: "Compress",
-    compression_level: "Compression",
-    quality_label: "Quality",
-    hint_orig_format:
-        "Quality applied where supported. PNG is lossless; BMP/TIFF/GIF use fixed quality.",
-    hint_png: "Lossless: fast 0–33, default 34–66, best 67–100.",
-    hint_fixed_quality: "Fixed quality. Output file may be larger.",
-    hint_jpeg: "Higher quality, more detail. Transparency composited on white.",
-    hint_avif: "With transparency, quality 100 is used automatically for alpha.",
-    hint_default_quality: "Higher quality, more detail. Transparency preserved.",
-    skip_if_larger: "Keep original if larger",
-    skip_if_larger_tip:
-        "If the compressed output is as large or larger than the original, it is not saved.",
-    encode_only_hint:
-        "Format encoding only: PNG uncompressed, WebP lossless; JPEG/AVIF at quality 100 (not necessarily lossless). GIF uses a limited palette.",
-
-    card_size_title: "Resize",
-    long_edge: "Long edge",
-    short_edge: "Short edge",
-    max_dimension: "Max dimension",
-    resize_hint: "Aspect ratio preserved, never upscaled.",
-
-    card_dest_title: "Destination",
-    dest_sibling: "Separate folder",
-    dest_same: "Beside originals",
-    dest_replace: "Replace originals",
-    dest_sibling_hint:
-        "Creates a «<folder>_converted» subfolder next to the images, numbered if it already exists. Subfolders are preserved and filenames stay unchanged.",
-    dest_same_hint: "Creates copies. Originals remain untouched.",
-    dest_replace_hint: "Irreversible: asks for confirmation. Keep a backup.",
-    file_suffix: "File suffix",
-    example_prefix: "Example: photo",
-    original_ext: "original extension",
-
-    card_privacy_title: "Remove metadata",
-    strip_on_hint:
-        "Strips EXIF, GPS, ICC, XMP, comments and embedded thumbnails. Removing ICC may alter colors.",
-    strip_off_hint:
-        "Preserves EXIF and ICC where supported. Other metadata is not guaranteed: check result warnings.",
-
-    your_images: "Your images",
-    selected_suffix: "selected",
-    remove_selected_prefix: "Remove selected",
-    remove_selected_tip: "Remove all selected images from the list (Backspace / Delete)",
-    deselect: "Deselect",
-    select_all: "Select all",
-    select_all_tip_prefix: "Select all images",
-    filter_hint: "Filter by name or format…",
-    clear_filter: "Clear filter",
-    files_word: "files",
-    drag_hint: "Drag files or folders. Hover a thumbnail to enlarge.",
-    no_filter_match: "No files match the filter.",
-
-    drop_title: "Drop your images here",
-    drop_subtitle: "Drag images or entire folders here",
-    choose_images: "Choose images",
-    choose_folder: "Choose folder",
-    fetch_from_web: "Fetch from web page",
-
-    col_photo: "Photo",
-    col_name: "Name / path",
-    col_format: "Format",
-    col_original: "Original",
-    col_output: "Output",
-    col_savings: "Savings",
-    sort_tip: "Sort by this column",
-    select_all_cb: "Select all",
-    deselect_all_cb: "Deselect all",
-    status_ready: "Waiting",
-    status_working: "Working",
-    status_error: "Error",
-    status_warning: "Warning",
-    replaced_preview_note: "Preview of original, now replaced.",
-    remove_row_tip: "Remove from list",
-    wait_processing_tip: "Wait for processing to finish before editing the list",
-    reveal_row_tip: "Show file in folder",
-
-    stop_after_current: "Stop after current files",
-    enable_operation_hint: "Enable an operation in settings.",
-    importing_previews: "Importing & generating previews…",
-    selecting_files: "Selecting files…",
-    originals_replaced_hint:
-        "Originals replaced: clear and reload the list for another run.",
-    images_word: "images",
-    resize_active: "Resize enabled",
-    original_dimensions: "Original dimensions",
-    open_results_folder: "Open results folder",
-    summary_interrupted: "STOPPED",
-    summary_completed: "COMPLETED",
-    summary_before_after: "BEFORE → AFTER",
-    summary_total_savings: "TOTAL SAVINGS",
-    errors_word: "errors",
-    retained_note:
-        "Some originals were retained: check warnings before deleting files.",
-    replaced_note:
-        "Processed originals have been replaced. Negative values indicate larger files.",
-    run_selected_tip_prefix: "Process selected images only",
-    run_all_tip_prefix: "Start processing",
-
-    prefs_title: "App preferences",
-    prefs_language_title: "Interface language",
-    prefs_language_hint: "Falls back to English when no matching language is selected.",
-    prefs_updates_title: "Updates",
-    prefs_check_updates: "Check for updates on startup",
-    prefs_updates_on_hint: "On startup Marzianetto checks GitHub for a newer release.",
-    prefs_updates_off_hint: "No network request on startup. You can check manually anytime.",
-    prefs_check_now: "Check for updates now",
-    prefs_checking: "Checking…",
-    prefs_updates_desktop_note:
-        "Automatic in-app updates are available on macOS (.app); on this OS download new releases from GitHub.",
-    prefs_context_title: "System context menu",
-    prefs_context_installed: "Installed for this user",
-    prefs_context_not_installed: "Not installed yet",
-    prefs_context_note:
-        "No administrator privileges required. Default file associations stay unchanged. Reinstall if you move the executable.",
-    prefs_context_install: "Add to context menu",
-    prefs_context_reinstall: "Reinstall menu",
-    prefs_context_remove: "Remove",
-    close: "Close",
-
-    close_prompt_title: "Processing in progress",
-    close_prompt_body: "Wait for the current file to finish before closing.",
-    close_prompt_continue: "Continue processing",
-    close_prompt_stop: "Stop and close after this file",
-    folder_prompt_title: "Import folders",
-    folder_prompt_body: "Include subfolders or main folder only?",
-    folder_prompt_subfolders: "Include subfolders",
-    folder_prompt_main_only: "Main folder only",
-    cancel: "Cancel",
-    replace_prompt_title: "Replace originals?",
-    replace_prompt_note:
-        "Keep a backup copy. Larger files may also replace the originals.",
-    replace_prompt_confirm: "Confirm replacement",
-    messages_window_title: "Messages & import issues",
-    drop_busy: "Wait for the current operation to finish",
-    drop_ready: "Drop to add images or folders",
-
-    web_downloading_title: "Downloading",
-    web_title: "Fetch from web page",
-    web_subtitle: "Scan one or more pages (or sites), pick photos and import them.",
-    web_page_label: "Links",
-    web_analyze: "Analyze",
-    web_this_page: "This page only",
-    web_whole_site: "Whole site",
-    web_max_pages: "Max pages",
-    web_min_weight: "Min size",
-    web_min_width: "Min width",
-    web_min_height: "Min height",
-    web_filter_zero_hint: "0 = no limit (combine size, width and height freely).",
-    web_save_in: "Save in",
-    web_browse: "Browse…",
-    web_drag_hint: "Drag over thumbnails to select (hold Alt to deselect).",
-    web_cancel_import: "Cancel and import completed",
-};
+fn parse_locale(json: &str) -> Strings {
+    serde_json::from_str::<RawStrings>(json)
+        .expect("embedded locale JSON must match Strings schema")
+        .into()
+}
 
 pub fn get(lang: Language) -> &'static Strings {
+    static IT: OnceLock<Strings> = OnceLock::new();
+    static EN: OnceLock<Strings> = OnceLock::new();
+    static ES: OnceLock<Strings> = OnceLock::new();
+    static DE: OnceLock<Strings> = OnceLock::new();
+    static FR: OnceLock<Strings> = OnceLock::new();
+    static PT: OnceLock<Strings> = OnceLock::new();
+    static RU: OnceLock<Strings> = OnceLock::new();
+    static ZH: OnceLock<Strings> = OnceLock::new();
     match lang {
-        Language::It => &IT,
-        Language::En => &EN,
+        Language::It => IT.get_or_init(|| parse_locale(include_str!("../locales/it.json"))),
+        Language::En => EN.get_or_init(|| parse_locale(include_str!("../locales/en.json"))),
+        Language::Es => ES.get_or_init(|| parse_locale(include_str!("../locales/es.json"))),
+        Language::De => DE.get_or_init(|| parse_locale(include_str!("../locales/de.json"))),
+        Language::Fr => FR.get_or_init(|| parse_locale(include_str!("../locales/fr.json"))),
+        Language::Pt => PT.get_or_init(|| parse_locale(include_str!("../locales/pt.json"))),
+        Language::Ru => RU.get_or_init(|| parse_locale(include_str!("../locales/ru.json"))),
+        Language::Zh => ZH.get_or_init(|| parse_locale(include_str!("../locales/zh.json"))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_locale_json_files_parse_cleanly() {
+        for lang in Language::ALL {
+            let s = get(lang);
+            assert!(!s.add_images.is_empty());
+            assert!(!s.live_compressing.is_empty());
+            assert!(!s.action_compress.is_empty());
+        }
     }
 }

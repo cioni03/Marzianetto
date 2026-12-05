@@ -6,18 +6,39 @@ use std::{fs, io::Write, path::PathBuf};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum Language {
     It,
+    Es,
+    De,
+    Fr,
+    Pt,
+    Ru,
+    Zh,
     #[default]
     #[serde(other)]
     En,
 }
 
 impl Language {
-    pub const ALL: [Self; 2] = [Self::En, Self::It];
+    pub const ALL: [Self; 8] = [
+        Self::En,
+        Self::It,
+        Self::Es,
+        Self::De,
+        Self::Fr,
+        Self::Pt,
+        Self::Ru,
+        Self::Zh,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::En => "English",
             Self::It => "Italiano",
+            Self::Es => "Español",
+            Self::De => "Deutsch",
+            Self::Fr => "Français",
+            Self::Pt => "Português",
+            Self::Ru => "Русский",
+            Self::Zh => "中文",
         }
     }
 
@@ -30,6 +51,18 @@ impl Language {
                 }
                 return if lower.starts_with("it") {
                     Self::It
+                } else if lower.starts_with("es") {
+                    Self::Es
+                } else if lower.starts_with("de") {
+                    Self::De
+                } else if lower.starts_with("fr") {
+                    Self::Fr
+                } else if lower.starts_with("pt") {
+                    Self::Pt
+                } else if lower.starts_with("ru") {
+                    Self::Ru
+                } else if lower.starts_with("zh") {
+                    Self::Zh
                 } else {
                     Self::En
                 };
@@ -190,17 +223,13 @@ impl Settings {
     }
 
     pub fn action_label(&self, lang: Language) -> &'static str {
-        match (lang, self.compression, self.convert_format, self.resize) {
-            (Language::It, true, true, _) => "Comprimi e converti",
-            (Language::It, true, false, _) => "Comprimi immagini",
-            (Language::It, false, true, _) => "Converti immagini",
-            (Language::It, false, false, true) => "Ridimensiona immagini",
-            (Language::It, _, _, _) => "Elabora immagini",
-            (Language::En, true, true, _) => "Compress & convert",
-            (Language::En, true, false, _) => "Compress images",
-            (Language::En, false, true, _) => "Convert images",
-            (Language::En, false, false, true) => "Resize images",
-            (Language::En, _, _, _) => "Process images",
+        let t = crate::i18n::get(lang);
+        match (self.compression, self.convert_format, self.resize) {
+            (true, true, _) => t.action_compress_and_convert,
+            (true, false, _) => t.action_compress,
+            (false, true, _) => t.action_convert,
+            (false, false, true) => t.action_resize,
+            _ => t.action_process,
         }
     }
 
@@ -224,10 +253,7 @@ impl Settings {
         if self.convert_format {
             self.format.label()
         } else {
-            match lang {
-                Language::It => "Formato originale",
-                Language::En => "Original format",
-            }
+            crate::i18n::get(lang).original_format
         }
     }
 

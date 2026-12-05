@@ -82,7 +82,41 @@ fn install_fonts(ctx: &egui::Context) {
             .or_default()
             .push("noto-sans-symbols".into());
     }
+    if let Some(cjk_bytes) = load_system_cjk_font() {
+        fonts
+            .font_data
+            .insert("system-cjk".into(), egui::FontData::from_owned(cjk_bytes).into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .push("system-cjk".into());
+        }
+    }
     ctx.set_fonts(fonts);
+}
+
+fn load_system_cjk_font() -> Option<Vec<u8>> {
+    const CANDIDATES: &[&str] = &[
+        #[cfg(target_os = "macos")]
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        #[cfg(target_os = "macos")]
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        #[cfg(target_os = "macos")]
+        "/System/Library/Fonts/STHeiti Medium.ttc",
+        #[cfg(target_os = "windows")]
+        "C:\\Windows\\Fonts\\msyh.ttc",
+        #[cfg(target_os = "windows")]
+        "C:\\Windows\\Fonts\\simsun.ttc",
+        #[cfg(target_os = "linux")]
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        #[cfg(target_os = "linux")]
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        #[cfg(target_os = "linux")]
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    ];
+    CANDIDATES.iter().find_map(|path| std::fs::read(path).ok())
 }
 
 pub fn panel_frame() -> egui::Frame {
@@ -218,6 +252,20 @@ mod tests {
                     "frecce senza glifi in {family:?}"
                 );
             }
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn chinese_has_real_glyphs_from_system_font() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let font_id = egui::FontId::new(14.0, egui::FontFamily::Proportional);
+            assert!(
+                ctx.fonts(|fonts| fonts.has_glyphs(&font_id, "中文压缩图片")),
+                "caratteri cinesi senza glifi"
+            );
         });
     }
 }

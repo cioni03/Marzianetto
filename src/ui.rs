@@ -1162,20 +1162,14 @@ impl CompressorApp {
             .default_width(500.0)
             .show(ctx, |ui| {
                 theme::card(ui, "01", t.prefs_language_title, |ui| {
-                    ui.horizontal(|ui| {
-                        for lang in Language::ALL {
-                            if ui
-                                .add(
-                                    egui::Button::new(lang.label())
-                                        .selected(self.settings.language == lang)
-                                        .min_size(Vec2::new(120.0, 32.0)),
-                                )
-                                .clicked()
-                            {
-                                self.settings.language = lang;
+                    egui::ComboBox::from_id_salt("language_select")
+                        .selected_text(self.settings.language.label())
+                        .width(240.0)
+                        .show_ui(ui, |ui| {
+                            for lang in Language::ALL {
+                                ui.selectable_value(&mut self.settings.language, lang, lang.label());
                             }
-                        }
-                    });
+                        });
                     ui.label(
                         RichText::new(t.prefs_language_hint)
                             .small()
@@ -1515,40 +1509,22 @@ impl CompressorApp {
 
     fn live_conversion_panel(&mut self, ui: &mut egui::Ui) {
         let t = i18n::get(self.settings.language);
-        let is_it = self.settings.language == Language::It;
         let total = self.run_total.max(1);
         let done = self.completed.min(total);
         let remaining_count = total.saturating_sub(done);
         let progress = done as f32 / total as f32;
         let pct = (progress * 100.0).round() as u32;
 
-        // Hero stage: mascotte grande direttamente su #0D122C senza bordi.
+        // Hero stage: mascotte grande direttamente su #0D142F senza bordi.
         ui.vertical_centered(|ui| {
             self.mascot.show_frameless(ui, 224.0);
             ui.add_space(4.0);
             let (phase_text, phase_color) = if self.work_rx.is_none() {
-                (
-                    if is_it { "Completato!" } else { "Completed!" },
-                    theme::ACCENT,
-                )
+                (t.live_completed, theme::ACCENT)
             } else if self.mascot.is_shrinking() {
-                (
-                    if is_it {
-                        "Foto rimpicciolita!"
-                    } else {
-                        "Photo shrunk!"
-                    },
-                    theme::ACCENT,
-                )
+                (t.live_photo_shrunk, theme::ACCENT)
             } else {
-                (
-                    if is_it {
-                        "Compressione in corso..."
-                    } else {
-                        "Compressing..."
-                    },
-                    theme::BLUE,
-                )
+                (t.live_compressing, theme::BLUE)
             };
             ui.label(RichText::new(phase_text).size(16.0).strong().color(phase_color));
             if let Some(current) = &self.live.current_file {
@@ -1586,16 +1562,12 @@ impl CompressorApp {
                                 .strong()
                                 .color(theme::TEXT),
                         );
-                        let left_label = if is_it {
-                            if remaining_count == 1 {
-                                "Manca 1 foto".to_string()
-                            } else {
-                                format!("Mancano {remaining_count} foto")
-                            }
-                        } else if remaining_count == 1 {
-                            "1 photo left".to_string()
+                        let left_label = if remaining_count == 1 {
+                            t.live_left_one.to_string()
+                        } else if t.live_left_many_prefix.is_empty() {
+                            format!("{remaining_count} {}", t.live_eta_suffix)
                         } else {
-                            format!("{remaining_count} photos left")
+                            format!("{} {remaining_count} {}", t.live_left_many_prefix, t.images_word)
                         };
                         ui.label(RichText::new(left_label).small().color(theme::MUTED));
                     });
@@ -1622,27 +1594,20 @@ impl CompressorApp {
             ui.horizontal(|ui| {
                 if let Some(started) = self.work_started {
                     let elapsed = started.elapsed().as_secs_f64();
-                    let elapsed_label = if is_it {
-                        format!("Trascorso: {}", format_eta(elapsed))
-                    } else {
-                        format!("Elapsed: {}", format_eta(elapsed))
-                    };
+                    let elapsed_label = format!("{} {}", t.live_elapsed_prefix, format_eta(elapsed));
                     ui.label(RichText::new(elapsed_label).small().color(theme::MUTED));
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if done > 0 && done < total {
                             let remaining_secs =
                                 (elapsed / done as f64) * (total - done) as f64;
-                            let eta_label = if is_it {
-                                format!("~{} rimasti", format_eta(remaining_secs))
-                            } else {
-                                format!("~{} left", format_eta(remaining_secs))
-                            };
+                            let eta_label =
+                                format!("~{} {}", format_eta(remaining_secs), t.live_eta_suffix);
                             ui.label(RichText::new(eta_label).small().strong().color(theme::BLUE));
                         } else if done > 0 && elapsed > 0.1 {
                             let speed = done as f64 / elapsed;
                             ui.label(
-                                RichText::new(format!("{speed:.1} foto/s"))
+                                RichText::new(format!("{speed:.1} {}", t.live_photos_per_sec))
                                     .small()
                                     .color(theme::BLUE),
                             );
@@ -1658,14 +1623,10 @@ impl CompressorApp {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
-                RichText::new(if is_it {
-                    "COMPRESSIONE IN TEMPO REALE"
-                } else {
-                    "LIVE COMPRESSION"
-                })
-                .small()
-                .strong()
-                .color(theme::MUTED),
+                RichText::new(t.live_compression_heading)
+                    .small()
+                    .strong()
+                    .color(theme::MUTED),
             );
             ui.add_space(4.0);
             if self.live.succeeded > 0 {
@@ -1709,13 +1670,9 @@ impl CompressorApp {
                 }
             } else {
                 ui.label(
-                    RichText::new(if is_it {
-                        "In attesa della prima foto..."
-                    } else {
-                        "Waiting for first photo..."
-                    })
-                    .small()
-                    .color(theme::MUTED),
+                    RichText::new(t.live_waiting_first)
+                        .small()
+                        .color(theme::MUTED),
                 );
             }
 
@@ -1736,7 +1693,7 @@ impl CompressorApp {
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new(if is_it { "ULTIMA FOTO" } else { "LAST PHOTO" })
+                    RichText::new(t.live_last_photo)
                         .small()
                         .strong()
                         .color(theme::MUTED),
@@ -2935,7 +2892,6 @@ mod tests {
             "App preferences",
             "Interface language",
             "English",
-            "Italiano",
             "Check for updates on startup",
             "System context menu",
         ] {

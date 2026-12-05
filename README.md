@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://github.com/cioni03/Marzianetto/blob/main/packaging/assets/marzianetto.png?raw=true" alt="marzianetto logo" width="160">
+  <img src="packaging/assets/marzianetto_3.gif" alt="marzianetto" width="180">
 </p>
 
 <h1 align="center">marzianetto</h1>
@@ -41,7 +41,7 @@
 - Use keyboard shortcuts: `⌘/Ctrl+A` to select all, `⌘/Ctrl+Enter` to start processing, `Delete`/`Backspace` to remove selected rows, and `Esc` to close dialogs or clear selection.
 - Preview images and compare file sizes before and after compression, and see total savings and any errors when complete.
 - Remove image metadata, such as location and camera details, for extra privacy.
-- Manage UI language (**English** / **Italiano**, with English fallback), startup update checks, and system context menu installation/removal from the **Preferences** popup.
+- Manage UI language (**English**, **Italiano**, **Español**, **Deutsch**, **Français**, **Português**, **Русский**, **中文**, managed via JSON files in `locales/` with English fallback), startup update checks, and system context menu installation/removal from the **Preferences** popup.
 
 The app supports JPEG, PNG, WebP, BMP, GIF, and TIFF as input. Animated GIFs and multi-page TIFFs use their first frame or page.
 

@@ -34,6 +34,9 @@
   "dest_sibling_hint": "Crea una sottocartella «<nome cartella>_converted» dove si trovano le immagini, numerata se esiste già. Le sottocartelle vengono riprodotte e i nomi dei file restano invariati.",
   "dest_same_hint": "Crea copie. Gli originali rimangono intatti.",
   "dest_replace_hint": "Irreversibile: richiede conferma. Conserva un backup.",
+  "dest_choose_folder": "Scegli cartella…",
+  "dest_choose_folder_hint": "Nessuna operazione attiva: verrà creata una nuova cartella accanto agli originali, oppure scegli una cartella di destinazione.",
+  "dest_selected_folder_prefix": "Salva in:",
   "file_suffix": "Suffisso file",
   "example_prefix": "Esempio: foto",
   "original_ext": "estensione originale",
@@ -157,5 +160,6 @@
   "action_convert": "Converti immagini",
   "action_resize": "Ridimensiona immagini",
   "action_process": "Elabora immagini",
+  "action_download": "Scarica immagini",
   "original_format": "Formato originale"
 }

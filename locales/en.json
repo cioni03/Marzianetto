@@ -34,6 +34,9 @@
   "dest_sibling_hint": "Creates a «<folder>_converted» subfolder next to the images, numbered if it already exists. Subfolders are preserved and filenames stay unchanged.",
   "dest_same_hint": "Creates copies. Originals remain untouched.",
   "dest_replace_hint": "Irreversible: asks for confirmation. Keep a backup.",
+  "dest_choose_folder": "Choose folder…",
+  "dest_choose_folder_hint": "No operation active: a new folder will be created next to the originals, or choose a destination folder.",
+  "dest_selected_folder_prefix": "Save in:",
   "file_suffix": "File suffix",
   "example_prefix": "Example: photo",
   "original_ext": "original extension",
@@ -157,5 +160,6 @@
   "action_convert": "Convert images",
   "action_resize": "Resize images",
   "action_process": "Process images",
+  "action_download": "Download images",
   "original_format": "Original format"
 }

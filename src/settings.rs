@@ -182,6 +182,9 @@ pub struct Settings {
     pub web_min_height: u32,
     pub web_max_pages: u32,
     pub web_download_dir: Option<PathBuf>,
+    /// Cartella di destinazione personalizzata quando nessuna operazione di
+    /// conversione, compressione o ridimensionamento è attiva.
+    pub download_dir: Option<PathBuf>,
     #[serde(default = "Language::system_default")]
     pub language: Language,
     pub skipped_update: Option<String>,
@@ -210,6 +213,7 @@ impl Default for Settings {
             web_min_height: 0,
             web_max_pages: 10,
             web_download_dir: None,
+            download_dir: None,
             language: Language::system_default(),
             skipped_update: None,
             check_updates: true,
@@ -229,7 +233,7 @@ impl Settings {
             (true, false, _) => t.action_compress,
             (false, true, _) => t.action_convert,
             (false, false, true) => t.action_resize,
-            _ => t.action_process,
+            (false, false, false) => t.action_download,
         }
     }
 

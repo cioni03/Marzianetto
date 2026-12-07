@@ -63,6 +63,9 @@ define_strings!(
     dest_sibling_hint,
     dest_same_hint,
     dest_replace_hint,
+    dest_choose_folder,
+    dest_choose_folder_hint,
+    dest_selected_folder_prefix,
     file_suffix,
     example_prefix,
     original_ext,
@@ -108,6 +111,7 @@ define_strings!(
     reveal_row_tip,
     // Status bar & summary
     stop_after_current,
+    #[cfg_attr(all(), allow(dead_code))]
     enable_operation_hint,
     importing_previews,
     selecting_files,
@@ -142,7 +146,9 @@ define_strings!(
     action_compress,
     action_convert,
     action_resize,
+    #[cfg_attr(all(), allow(dead_code))]
     action_process,
+    action_download,
     original_format,
     // App Preferences / Menu popup
     prefs_title,

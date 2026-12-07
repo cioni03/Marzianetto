@@ -49,7 +49,9 @@ pub fn run_indexed(
     // Le cartelle di destinazione vanno decise tutte prima di scrivere il
     // primo file: dopo, la cartella esisterebbe e i file successivi salirebbero
     // di numero invece di condividere la stessa cartella.
-    let folders = if settings.destination == Destination::SiblingFolder {
+    let folders = if settings.destination == Destination::SiblingFolder
+        || (!settings.has_operation() && settings.download_dir.is_none())
+    {
         let sources: Vec<&Source> = jobs.iter().map(|(_, source)| source).collect();
         plan_converted_folders(&sources)
     } else {
@@ -148,11 +150,26 @@ pub fn output_path(
     settings: &Settings,
     folders: &HashMap<PathBuf, PathBuf>,
 ) -> Result<PathBuf> {
-    let format = settings.output_format(&source.format)?;
     let parent = source
         .path
         .parent()
         .context("Cartella di origine mancante")?;
+    if !settings.has_operation() {
+        let file_name = source.path.file_name().context("Nome file mancante")?;
+        if let Some(dir) = &settings.download_dir {
+            let relative = parent.strip_prefix(&source.root).unwrap_or(Path::new(""));
+            return Ok(dir.join(relative).join(file_name));
+        }
+        let folder = folders
+            .get(&source.root)
+            .cloned()
+            .map_or_else(|| converted_folder(&source.root), Ok)?;
+        let relative = parent
+            .strip_prefix(&source.root)
+            .context("File fuori dalla radice di importazione")?;
+        return Ok(folder.join(relative).join(file_name));
+    }
+    let format = settings.output_format(&source.format)?;
     let stem = source.path.file_stem().context("Nome file mancante")?;
     let mut name = stem.to_os_string();
     // Nella cartella separata i file conservano il nome originale. Accanto
@@ -211,10 +228,26 @@ fn compress_in(
     folders: &HashMap<PathBuf, PathBuf>,
 ) -> Result<CompressionResult> {
     settings.validate()?;
-    if !settings.has_operation() {
-        bail!("Attiva almeno un'operazione: compressione, conversione o ridimensionamento.");
-    }
     check_source(source)?;
+    if !settings.has_operation() {
+        let target = output_path(source, settings, folders)?;
+        let parent = target.parent().context("Destinazione non valida")?;
+        fs::create_dir_all(parent)?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+        let mut src_file = fs::File::open(&source.path)?;
+        std::io::copy(&mut src_file, temp.as_file_mut())?;
+        temp.as_file().sync_all()?;
+        let output_bytes = temp.as_file().metadata()?.len();
+        check_source(source)?;
+        let path = persist_unique(temp, &target)?;
+        return Ok(CompressionResult {
+            path,
+            input_bytes: source.bytes,
+            output_bytes,
+            warning: None,
+            original_retained: false,
+        });
+    }
     if settings.destination == Destination::Replace
         && matches!(source.format.as_str(), "Gif" | "Tiff")
     {
@@ -654,19 +687,31 @@ mod tests {
     }
 
     #[test]
-    fn disabled_operations_do_not_write_and_resize_only_still_works() {
+    fn disabled_operations_copy_originals_and_resize_only_still_works() {
         let dir = tempfile::tempdir().unwrap();
         let source = fixture(dir.path());
+        let custom_dir = tempfile::tempdir().unwrap();
         let mut settings = Settings {
             compression: false,
             convert_format: false,
-            destination: Destination::SameFolder,
+            resize: false,
+            download_dir: Some(custom_dir.path().to_owned()),
             ..Default::default()
         };
-        assert!(compress(&source, &settings).is_err());
-        assert!(!output_path(&source, &settings, &HashMap::new())
-            .unwrap()
-            .exists());
+        let copied = compress(&source, &settings).unwrap();
+        assert_eq!(copied.path, custom_dir.path().join("test.png"));
+        assert_eq!(fs::read(&copied.path).unwrap(), fs::read(&source.path).unwrap());
+
+        settings.download_dir = None;
+        let sibling_copied = compress(&source, &settings).unwrap();
+        assert!(sibling_copied.path.starts_with(dir.path()));
+        assert_ne!(sibling_copied.path, source.path);
+        assert_eq!(
+            fs::read(&sibling_copied.path).unwrap(),
+            fs::read(&source.path).unwrap()
+        );
+
+        settings.destination = Destination::SameFolder;
         settings.resize = true;
         settings.long_edge = 16;
         let output = compress(&source, &settings).unwrap();

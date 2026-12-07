@@ -85,6 +85,7 @@ pub struct CompressorApp {
     import_rx: Option<Receiver<ImportEvent>>,
     work_rx: Option<Receiver<CompressionEvent>>,
     dialog_rx: Option<Receiver<Option<Vec<PathBuf>>>>,
+    dest_folder_rx: Option<Receiver<Option<PathBuf>>>,
     pending_folders: VecDeque<Vec<PathBuf>>,
     confirm_replace: bool,
     confirm_close: bool,
@@ -152,6 +153,7 @@ impl CompressorApp {
             import_rx: None,
             work_rx: None,
             dialog_rx: None,
+            dest_folder_rx: None,
             pending_folders: VecDeque::new(),
             confirm_replace: false,
             confirm_close: false,
@@ -186,6 +188,7 @@ impl CompressorApp {
         self.import_rx.is_some()
             || self.work_rx.is_some()
             || self.dialog_rx.is_some()
+            || self.dest_folder_rx.is_some()
             || self.integration_rx.is_some()
             || self.web.active()
     }
@@ -225,6 +228,17 @@ impl CompressorApp {
                     .pick_files()
             };
             let _ = tx.send(paths);
+        });
+    }
+
+    fn choose_dest_folder(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        self.dest_folder_rx = Some(rx);
+        std::thread::spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_title("Cartella di destinazione")
+                .pick_folder();
+            let _ = tx.send(picked);
         });
     }
 
@@ -345,7 +359,11 @@ impl CompressorApp {
         self.summary = None;
         self.live = LiveStats::default();
         self.mascot.start();
-        self.run_destination = self.settings.destination;
+        self.run_destination = if self.settings.has_operation() {
+            self.settings.destination
+        } else {
+            Destination::SiblingFolder
+        };
         self.cancel = Arc::new(AtomicBool::new(false));
         let cancel = self.cancel.clone();
         let settings = self.settings.clone();
@@ -390,6 +408,18 @@ impl CompressorApp {
                     self.dialog_rx = None;
                 }
                 _ => {}
+            }
+        }
+        if let Some(rx) = &self.dest_folder_rx {
+            match rx.try_recv() {
+                Ok(Some(path)) => {
+                    self.dest_folder_rx = None;
+                    self.settings.download_dir = Some(path);
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => {
+                    self.dest_folder_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
             }
         }
         // Un numero limitato di upload per frame evita di bloccare il rendering.
@@ -690,61 +720,99 @@ impl CompressorApp {
             },
         );
         theme::card(ui, "04", t.card_dest_title, |ui| {
-            for (destination, label) in [
-                (Destination::SiblingFolder, t.dest_sibling),
-                (Destination::SameFolder, t.dest_same),
-                (Destination::Replace, t.dest_replace),
-            ] {
-                let text = RichText::new(label).color(if destination == Destination::Replace {
-                    theme::WARNING
-                } else {
-                    theme::TEXT
-                });
-                if ui
+            if self.settings.has_operation() {
+                for (destination, label) in [
+                    (Destination::SiblingFolder, t.dest_sibling),
+                    (Destination::SameFolder, t.dest_same),
+                    (Destination::Replace, t.dest_replace),
+                ] {
+                    let text = RichText::new(label).color(if destination == Destination::Replace {
+                        theme::WARNING
+                    } else {
+                        theme::TEXT
+                    });
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 34.0],
+                            egui::Button::new(text).selected(self.settings.destination == destination),
+                        )
+                        .clicked()
+                    {
+                        self.settings.destination = destination;
+                    }
+                }
+                ui.label(
+                    RichText::new(match self.settings.destination {
+                        Destination::SiblingFolder => t.dest_sibling_hint,
+                        Destination::SameFolder => t.dest_same_hint,
+                        Destination::Replace => t.dest_replace_hint,
+                    })
+                    .small()
+                    .color(if self.settings.destination == Destination::Replace {
+                        theme::WARNING
+                    } else {
+                        theme::MUTED
+                    }),
+                );
+                // Il suffisso serve solo accanto agli originali: la cartella
+                // separata si chiama da sola e la sostituzione non lo usa.
+                if self.settings.destination == Destination::SameFolder {
+                    ui.label(t.file_suffix);
+                    ui.add(
+                        theme::text_input(&mut self.settings.suffix)
+                            .desired_width(ui.available_width()),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "{}{}.{}",
+                            t.example_prefix,
+                            self.settings.file_suffix(),
+                            if self.settings.convert_format {
+                                self.settings.format.extension()
+                            } else {
+                                t.original_ext
+                            }
+                        ))
+                        .small()
+                        .color(theme::BLUE),
+                    );
+                }
+            } else {
+                if self.dest_folder_rx.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t.selecting_files);
+                    });
+                } else if ui
                     .add_sized(
                         [ui.available_width(), 34.0],
-                        egui::Button::new(text).selected(self.settings.destination == destination),
+                        egui::Button::new(t.dest_choose_folder),
                     )
                     .clicked()
                 {
-                    self.settings.destination = destination;
+                    self.choose_dest_folder();
                 }
-            }
-            ui.label(
-                RichText::new(match self.settings.destination {
-                    Destination::SiblingFolder => t.dest_sibling_hint,
-                    Destination::SameFolder => t.dest_same_hint,
-                    Destination::Replace => t.dest_replace_hint,
-                })
-                .small()
-                .color(if self.settings.destination == Destination::Replace {
-                    theme::WARNING
+                if let Some(dir) = &self.settings.download_dir {
+                    let folder_name = dir
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| dir.display().to_string());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(t.dest_selected_folder_prefix)
+                                .small()
+                                .color(theme::MUTED),
+                        );
+                        ui.monospace(RichText::new(folder_name).small().color(theme::BLUE))
+                            .on_hover_text(dir.display().to_string());
+                    });
                 } else {
-                    theme::MUTED
-                }),
-            );
-            // Il suffisso serve solo accanto agli originali: la cartella
-            // separata si chiama da sola e la sostituzione non lo usa.
-            if self.settings.destination == Destination::SameFolder {
-                ui.label(t.file_suffix);
-                ui.add(
-                    theme::text_input(&mut self.settings.suffix)
-                        .desired_width(ui.available_width()),
-                );
-                ui.label(
-                    RichText::new(format!(
-                        "{}{}.{}",
-                        t.example_prefix,
-                        self.settings.file_suffix(),
-                        if self.settings.convert_format {
-                            self.settings.format.extension()
-                        } else {
-                            t.original_ext
-                        }
-                    ))
-                    .small()
-                    .color(theme::BLUE),
-                );
+                    ui.label(
+                        RichText::new(t.dest_choose_folder_hint)
+                            .small()
+                            .color(theme::MUTED),
+                    );
+                }
             }
         });
         if let Err(err) = self.settings.validate() {
@@ -1761,37 +1829,34 @@ impl CompressorApp {
                         let can_run = !blocked
                             && !self.rows.is_empty()
                             && !replaced
-                            && valid
-                            && self.settings.has_operation();
+                            && valid;
                         let run_shortcut = can_run
                             && !ctx.wants_keyboard_input()
                             && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
                         let action_label = self.settings.action_label(self.settings.language);
-                        if self.settings.has_operation() {
-                            let label = if selected_count > 0 {
-                                format!("{action_label} ({selected_count})")
-                            } else {
-                                action_label.to_string()
-                            };
-                            let tooltip = if selected_count > 0 {
-                                format!("{} ({CMD_KEY}Enter)", t.run_selected_tip_prefix)
-                            } else {
-                                format!("{} ({CMD_KEY}Enter)", t.run_all_tip_prefix)
-                            };
-                            if run_shortcut
-                                || ui
-                                    .add_enabled(can_run, theme::primary(&label))
-                                    .on_hover_text(tooltip)
-                                    .clicked()
-                            {
-                                if self.settings.destination == Destination::Replace {
-                                    self.confirm_replace = true;
-                                } else {
-                                    self.start_compression();
-                                }
-                            }
+                        let label = if selected_count > 0 {
+                            format!("{action_label} ({selected_count})")
                         } else {
-                            ui.label(t.enable_operation_hint);
+                            action_label.to_string()
+                        };
+                        let tooltip = if selected_count > 0 {
+                            format!("{} ({CMD_KEY}Enter)", t.run_selected_tip_prefix)
+                        } else {
+                            format!("{} ({CMD_KEY}Enter)", t.run_all_tip_prefix)
+                        };
+                        if run_shortcut
+                            || ui
+                                .add_enabled(can_run, theme::primary(&label))
+                                .on_hover_text(tooltip)
+                                .clicked()
+                        {
+                            if self.settings.has_operation()
+                                && self.settings.destination == Destination::Replace
+                            {
+                                self.confirm_replace = true;
+                            } else {
+                                self.start_compression();
+                            }
                         }
                         if self.import_rx.is_some() {
                             ui.spinner();
@@ -2304,6 +2369,23 @@ mod tests {
                         assert_eq!(labels.iter().any(|label| label == "Lato lungo"), resize);
                         assert!(labels.iter().any(|label| label == "Comprimi"));
                         assert!(labels.iter().any(|label| label == "Converti formato"));
+                        let has_op = compression || convert_format || resize;
+                        assert_eq!(
+                            labels.iter().any(|label| label == "Cartella separata"),
+                            has_op
+                        );
+                        assert_eq!(
+                            labels.iter().any(|label| label == "Accanto agli originali"),
+                            has_op
+                        );
+                        assert_eq!(
+                            labels.iter().any(|label| label == "Sostituisci gli originali"),
+                            has_op
+                        );
+                        assert_eq!(
+                            labels.iter().any(|label| label == "Scegli cartella…"),
+                            !has_op
+                        );
                     }
                 }
             }

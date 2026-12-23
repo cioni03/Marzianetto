@@ -387,10 +387,7 @@ mod tests {
         assert!(player.is_active());
 
         player.on_photo_completed();
-        assert_eq!(
-            player.phase,
-            MascotPhase::CompletedOnce { queued: false }
-        );
+        assert_eq!(player.phase, MascotPhase::CompletedOnce { queued: false });
         assert!(player.is_shrinking());
 
         player.on_photo_completed();
@@ -398,10 +395,7 @@ mod tests {
 
         // Se la compressione finisce mentre la GIF 2 sta andando, la lascia terminare una volta.
         player.finish();
-        assert_eq!(
-            player.phase,
-            MascotPhase::CompletedOnce { queued: false }
-        );
+        assert_eq!(player.phase, MascotPhase::CompletedOnce { queued: false });
         assert!(player.is_active());
     }
 }

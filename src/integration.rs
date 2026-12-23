@@ -1,5 +1,6 @@
 //! Integrazione per utente, senza privilegi amministrativi e senza cambiare
 //! associazioni predefinite. Rimuove esclusivamente risorse marcate come nostre.
+use crate::i18n;
 use anyhow::{bail, Context, Result};
 #[cfg(not(target_os = "windows"))]
 use directories::BaseDirs;
@@ -9,7 +10,11 @@ use std::{fs, io::Write};
 
 const OWNER: &str = "it.marzianetto.context-menu.v1";
 const LEGACY_OWNER: &str = "it.imagecompressor.context-menu.v1";
-const LABEL: &str = "Invia a marzianetto";
+const LABEL: &str = "Marzianetto";
+/// Nome della voce nelle versioni precedenti: su macOS e Linux è anche il nome
+/// dei file, quindi va rimossa a parte per non lasciare due voci nel menu.
+#[cfg(not(target_os = "windows"))]
+const PREVIOUS_LABEL: &str = "Invia a marzianetto";
 
 fn launcher_path() -> std::io::Result<PathBuf> {
     // current_exe() dentro un'AppImage è un percorso di mount temporaneo.
@@ -21,12 +26,13 @@ fn launcher_path() -> std::io::Result<PathBuf> {
 }
 
 pub fn description() -> &'static str {
+    let t = i18n::tr();
     if cfg!(target_os = "macos") {
-        "Finder: clic destro → Azioni rapide / Servizi → Invia a marzianetto. Se necessario abilita l'azione in Impostazioni di Sistema → Tastiera → Abbreviazioni → Servizi."
+        t.ctx_desc_macos
     } else if cfg!(target_os = "windows") {
-        "Explorer: clic destro su immagini o cartelle → Invia a marzianetto. Su Windows 11 la voce è nel menu Mostra altre opzioni."
+        t.ctx_desc_windows
     } else {
-        "Dolphin: menu Azioni. Nautilus e Nemo: menu Script (richiede Python 3). Negli altri file manager usa Apri con → marzianetto; non esiste un menu contestuale universale su Linux."
+        t.ctx_desc_linux
     }
 }
 
@@ -82,16 +88,16 @@ pub fn install() -> Result<String> {
         for file in &files {
             write(file)?;
         }
+        remove_previous(&integration_dir()?)?;
         #[cfg(target_os = "macos")]
         remove_legacy_macos()?;
         #[cfg(target_os = "linux")]
         remove_legacy_linux()?;
         refresh();
     }
-    Ok(format!(
-        "Menu installato. {}\nEseguibile: {}\nSe sposti il programma, reinstalla il menu.",
-        description(),
-        executable.display()
+    Ok(i18n::fill(
+        i18n::tr().ctx_installed,
+        &[&description(), &executable.display()],
     ))
 }
 
@@ -109,17 +115,13 @@ pub fn uninstall() -> Result<String> {
                 fs::remove_file(&file.path)?;
             }
         }
+        let dir = integration_dir()?;
         #[cfg(target_os = "macos")]
-        {
-            let root = workflow_root()?;
-            // Solo directory vuote: eventuali file aggiunti dall'utente restano intatti.
-            let _ = fs::remove_dir(root.join("Contents/Resources"));
-            let _ = fs::remove_dir(root.join("Contents"));
-            let _ = fs::remove_dir(root);
-        }
+        remove_empty_workflow(&dir.join(format!("{LABEL}.workflow")));
+        remove_previous(&dir)?;
         refresh();
     }
-    Ok("Menu contestuale rimosso per questo utente.".into())
+    Ok(i18n::tr().ctx_removed.into())
 }
 
 pub fn installed() -> bool {
@@ -153,10 +155,7 @@ fn check_owned(path: &Path) -> Result<()> {
         Ok(metadata)
             if metadata.file_type().is_symlink() || !fs::read_to_string(path)?.contains(OWNER) =>
         {
-            bail!(
-                "Risorsa già esistente e non gestita dall'app: {}",
-                path.display()
-            );
+            bail!(i18n::fill(i18n::tr().ctx_exists, &[&path.display()]));
         }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
         _ => {}
@@ -166,10 +165,7 @@ fn check_owned(path: &Path) -> Result<()> {
 
 #[cfg(not(target_os = "windows"))]
 fn write(file: &FileSpec) -> Result<()> {
-    let parent = file
-        .path
-        .parent()
-        .context("Percorso integrazione non valido")?;
+    let parent = file.path.parent().context(i18n::tr().ctx_bad_path)?;
     fs::create_dir_all(parent)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     temp.write_all(file.content.as_bytes())?;
@@ -190,23 +186,52 @@ fn write(file: &FileSpec) -> Result<()> {
 
 #[cfg(not(target_os = "windows"))]
 fn native_files(executable: &Path) -> Result<Vec<FileSpec>> {
-    let dirs = BaseDirs::new().context("Directory utente non disponibile")?;
+    let dir = integration_dir()?;
     #[cfg(target_os = "macos")]
     {
-        mac_files(&dirs.home_dir().join("Library/Services"), executable)
+        mac_files(&dir, executable)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        linux_files(dirs.data_dir(), executable)
+        linux_files(&dir, executable)
     }
 }
 
-#[cfg(target_os = "macos")]
-fn workflow_root() -> Result<PathBuf> {
-    Ok(BaseDirs::new()
-        .context("Directory utente non disponibile")?
-        .home_dir()
-        .join("Library/Services/Invia a marzianetto.workflow"))
+/// Cartella dell'utente che contiene le voci di menu.
+#[cfg(not(target_os = "windows"))]
+fn integration_dir() -> Result<PathBuf> {
+    let dirs = BaseDirs::new().context(i18n::tr().ctx_home)?;
+    Ok(if cfg!(target_os = "macos") {
+        dirs.home_dir().join("Library/Services")
+    } else {
+        dirs.data_dir().to_owned()
+    })
+}
+
+/// Elimina la voce con il nome precedente, solo se creata da noi.
+#[cfg(not(target_os = "windows"))]
+fn remove_previous(dir: &Path) -> Result<()> {
+    let workflow = dir.join(format!("{PREVIOUS_LABEL}.workflow"));
+    for path in [
+        workflow.join("Contents/Info.plist"),
+        workflow.join("Contents/Resources/document.wflow"),
+        dir.join("nautilus/scripts").join(PREVIOUS_LABEL),
+        dir.join("nemo/scripts").join(PREVIOUS_LABEL),
+    ] {
+        if fs::read_to_string(&path).is_ok_and(|content| content.contains(OWNER)) {
+            fs::remove_file(path)?;
+        }
+    }
+    remove_empty_workflow(&workflow);
+    Ok(())
+}
+
+/// Solo directory vuote: eventuali file aggiunti dall'utente restano intatti.
+#[cfg(not(target_os = "windows"))]
+fn remove_empty_workflow(root: &Path) {
+    let _ = fs::remove_dir(root.join("Contents/Resources"));
+    let _ = fs::remove_dir(root.join("Contents"));
+    let _ = fs::remove_dir(root);
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -230,7 +255,7 @@ fn refresh() {
 #[cfg(target_os = "macos")]
 fn remove_legacy_macos() -> Result<()> {
     let root = BaseDirs::new()
-        .context("Directory utente non disponibile")?
+        .context(i18n::tr().ctx_home)?
         .home_dir()
         .join("Library/Services/Invia a Image Compressor.workflow");
     let workflow = root.join("Contents/Resources/document.wflow");
@@ -242,7 +267,7 @@ fn remove_legacy_macos() -> Result<()> {
 
 #[cfg(target_os = "linux")]
 fn remove_legacy_linux() -> Result<()> {
-    let dirs = BaseDirs::new().context("Directory utente non disponibile")?;
+    let dirs = BaseDirs::new().context(i18n::tr().ctx_home)?;
     let data = dirs.data_dir();
     for path in [
         data.join("applications/it.imagecompressor.desktop"),
@@ -275,16 +300,14 @@ fn xml(value: &str) -> String {
 
 #[cfg(any(target_os = "macos", test))]
 fn mac_files(services: &Path, executable: &Path) -> Result<Vec<FileSpec>> {
-    let exe = executable
-        .to_str()
-        .context("Il percorso dell'eseguibile deve essere Unicode")?;
+    let exe = executable.to_str().context(i18n::tr().ctx_bad_path)?;
     // L'azione non deve attendere la chiusura della GUI. I parametri sono passati
     // come argomenti, non interpolati nel codice shell, anche con spazi/apostrofi.
     let script = xml(&format!(
         "{} -- \"$@\" </dev/null >/dev/null 2>&1 &\n",
         shell_quote(exe)
     ));
-    let root = services.join("Invia a marzianetto.workflow/Contents");
+    let root = services.join(format!("{LABEL}.workflow/Contents"));
     let info = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -367,11 +390,9 @@ fn desktop_exec(executable: &str) -> String {
 
 #[cfg(any(target_os = "linux", test))]
 fn linux_files(data: &Path, executable: &Path) -> Result<Vec<FileSpec>> {
-    let exe = executable
-        .to_str()
-        .context("Il percorso dell'eseguibile deve essere Unicode")?;
+    let exe = executable.to_str().context(i18n::tr().ctx_bad_path)?;
     if exe.contains(['\n', '\r']) {
-        bail!("Percorso eseguibile non supportato per l'integrazione Linux");
+        bail!(i18n::tr().ctx_bad_path);
     }
     let exec = desktop_exec(exe);
     let application = format!("# {OWNER}\n[Desktop Entry]\nType=Application\nName=marzianetto\nComment=Comprimi immagini e cartelle\nExec={exec}\nIcon=image-x-generic\nTerminal=false\nCategories=Graphics;\nMimeType=image/jpeg;image/png;image/webp;image/bmp;image/gif;image/tiff;inode/directory;\n");
@@ -416,12 +437,12 @@ if paths:
             executable: true,
         },
         FileSpec {
-            path: data.join("nautilus/scripts/Invia a marzianetto"),
+            path: data.join("nautilus/scripts").join(LABEL),
             content: script.clone(),
             executable: true,
         },
         FileSpec {
-            path: data.join("nemo/scripts/Invia a marzianetto"),
+            path: data.join("nemo/scripts").join(LABEL),
             content: script,
             executable: true,
         },
@@ -454,7 +475,7 @@ mod windows {
         let output = command().args(args).output()?;
         if !output.status.success() {
             bail!(
-                "Registro di Windows: {} {}",
+                "Windows Registry: {} {}",
                 String::from_utf8_lossy(&output.stdout),
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -482,7 +503,7 @@ mod windows {
     fn check(key: &str) -> Result<()> {
         let exists = command().args(["query", key]).output()?.status.success();
         if exists && !owned(key) {
-            bail!("Chiave già esistente e non gestita dall'app: {key}");
+            bail!(i18n::fill(i18n::tr().ctx_exists, &[&key]));
         }
         Ok(())
     }
@@ -492,9 +513,7 @@ mod windows {
     }
 
     pub fn install(executable: &Path) -> Result<()> {
-        let exe = executable
-            .to_str()
-            .context("Percorso eseguibile non valido")?;
+        let exe = executable.to_str().context(i18n::tr().ctx_bad_path)?;
         let command = format!("\"{exe}\" -- \"%1\"");
         let keys = keys();
         for key in &keys {
@@ -610,6 +629,30 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), "user content");
     }
 
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn previous_menu_entry_is_removed_only_if_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        let contents = dir
+            .path()
+            .join(format!("{PREVIOUS_LABEL}.workflow/Contents"));
+        let ours = [
+            contents.join("Info.plist"),
+            contents.join("Resources/document.wflow"),
+        ];
+        let foreign = dir.path().join("nemo/scripts").join(PREVIOUS_LABEL);
+        for (path, content) in [(&ours[0], OWNER), (&ours[1], OWNER), (&foreign, "altro")] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        remove_previous(dir.path()).unwrap();
+        assert!(!dir
+            .path()
+            .join(format!("{PREVIOUS_LABEL}.workflow"))
+            .exists());
+        assert!(foreign.exists());
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn finder_workflow_is_valid_plist() {
@@ -659,7 +702,7 @@ mod tests {
         for file in &files {
             write(file).unwrap();
         }
-        let workflow = dir.path().join("Invia a marzianetto.workflow");
+        let workflow = dir.path().join(format!("{LABEL}.workflow"));
         let output = std::process::Command::new("/usr/bin/automator")
             .arg("-i")
             .arg(&selected)

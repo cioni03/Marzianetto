@@ -1,13 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod color;
 mod compressor;
+mod heic;
 mod i18n;
 mod importer;
 mod integration;
 mod mascot;
 mod metadata;
 mod model;
+mod quantize;
 mod settings;
+mod strip;
 mod theme;
 mod ui;
 #[cfg(target_os = "macos")]
@@ -20,6 +24,7 @@ fn main() -> eframe::Result {
     if args.len() == 1
         && (args[0] == "--install-context-menu" || args[0] == "--remove-context-menu")
     {
+        i18n::set_current(settings::Settings::load().unwrap_or_default().language);
         let result = if args[0] == "--install-context-menu" {
             integration::install()
         } else {

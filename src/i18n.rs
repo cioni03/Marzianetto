@@ -1,8 +1,16 @@
 use crate::settings::Language;
-use std::sync::OnceLock;
+use std::{
+    fmt::Display,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        OnceLock,
+    },
+};
 
 macro_rules! define_strings {
     ($($(#[cfg_attr($($attr:tt)*)])* $field:ident),* $(,)?) => {
+        // Alcuni testi servono solo su una piattaforma.
+        #[allow(dead_code)]
         pub struct Strings {
             $(
                 $(#[cfg_attr($($attr)*)])*
@@ -40,7 +48,6 @@ define_strings!(
     keep_original_format_hint,
     transparency_hint,
     card_compress_title,
-    compression_level,
     quality_label,
     hint_orig_format,
     hint_png,
@@ -111,7 +118,6 @@ define_strings!(
     reveal_row_tip,
     // Status bar & summary
     stop_after_current,
-    #[cfg_attr(all(), allow(dead_code))]
     enable_operation_hint,
     importing_previews,
     selecting_files,
@@ -146,7 +152,6 @@ define_strings!(
     action_compress,
     action_convert,
     action_resize,
-    #[cfg_attr(all(), allow(dead_code))]
     action_process,
     action_download,
     original_format,
@@ -160,7 +165,6 @@ define_strings!(
     prefs_updates_off_hint,
     prefs_check_now,
     prefs_checking,
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     prefs_updates_desktop_note,
     prefs_context_title,
     prefs_context_installed,
@@ -203,6 +207,88 @@ define_strings!(
     web_browse,
     web_drag_hint,
     web_cancel_import,
+    // Errori, avvisi e messaggi delle operazioni in background.
+    err_source_changed,
+    err_name_collisions,
+    err_invalid_destination,
+    err_replace_multiframe,
+    err_replace_heic,
+    err_replace_failed,
+    err_webp_size,
+    err_codec_crash,
+    err_unsupported_format,
+    err_decode,
+    err_empty_image,
+    err_heic_decode,
+    err_choose_format,
+    err_quality_or_size,
+    err_suffix,
+    err_settings_unreadable,
+    err_settings_folder,
+    warn_larger_kept,
+    warn_larger_cleaned,
+    warn_metadata_kept,
+    warn_original_kept,
+    warn_xmp,
+    warn_exif,
+    settings_not_loaded,
+    settings_not_saved,
+    pick_destination,
+    op_failed,
+    op_interrupted,
+    import_interrupted,
+    processing_interrupted,
+    exact_size,
+    upd_app_folder,
+    upd_not_writable,
+    upd_download_failed,
+    upd_bad_size,
+    upd_bad_hash,
+    upd_extract,
+    upd_mismatch,
+    upd_bad_bundle,
+    upd_launch,
+    upd_only_app,
+    upd_latest,
+    upd_none_title,
+    upd_failed_title,
+    upd_alert_body,
+    upd_open_releases,
+    upd_preparing_title,
+    upd_preparing_body,
+    upd_available,
+    upd_restart_note,
+    upd_install,
+    upd_skip,
+    ctx_desc_macos,
+    ctx_desc_windows,
+    ctx_desc_linux,
+    ctx_installed,
+    ctx_removed,
+    ctx_exists,
+    ctx_home,
+    ctx_bad_path,
+    web_err_request,
+    web_err_read,
+    web_err_not_html,
+    web_err_folder,
+    web_err_download,
+    web_robots,
+    web_crawling,
+    web_scanning,
+    web_found,
+    web_none_found,
+    web_scan_interrupted,
+    web_partial_import,
+    web_download_interrupted,
+    web_none_usable,
+    web_ready,
+    web_last_problem,
+    web_bad_url,
+    web_bad_scheme,
+    web_need_url,
+    web_page_prefix,
+    web_folder_prefix,
 );
 
 fn parse_locale(json: &str) -> Strings {
@@ -232,9 +318,69 @@ pub fn get(lang: Language) -> &'static Strings {
     }
 }
 
+/// Lingua per il codice senza accesso alle impostazioni (thread di lavoro,
+/// errori). L'interfaccia la aggiorna a ogni fotogramma.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn set_current(language: Language) {
+    let index = Language::ALL.iter().position(|&known| known == language);
+    CURRENT.store(index.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Testi nella lingua corrente.
+pub fn tr() -> &'static Strings {
+    get(Language::ALL[CURRENT.load(Ordering::Relaxed)])
+}
+
+/// Sostituisce, nell'ordine, ogni «{}» del testo con il valore corrispondente.
+pub fn fill(template: &str, values: &[&dyn Display]) -> String {
+    let mut parts = template.split("{}");
+    let mut output = parts.next().unwrap_or_default().to_owned();
+    for (index, part) in parts.enumerate() {
+        if let Some(value) = values.get(index) {
+            output.push_str(&value.to_string());
+        }
+        output.push_str(part);
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fill_replaces_placeholders_in_order() {
+        assert_eq!(fill("{} di {}", &[&1, &"{}"]), "1 di {}");
+        assert_eq!(fill("niente", &[]), "niente");
+    }
+
+    #[test]
+    fn every_language_has_the_same_keys_and_placeholders() {
+        type Map = std::collections::BTreeMap<String, String>;
+        let read = |text: &str| serde_json::from_str::<Map>(text).unwrap();
+        let reference = read(include_str!("../locales/en.json"));
+        for (name, text) in [
+            ("it", include_str!("../locales/it.json")),
+            ("es", include_str!("../locales/es.json")),
+            ("de", include_str!("../locales/de.json")),
+            ("fr", include_str!("../locales/fr.json")),
+            ("pt", include_str!("../locales/pt.json")),
+            ("ru", include_str!("../locales/ru.json")),
+            ("zh", include_str!("../locales/zh.json")),
+        ] {
+            let other = read(text);
+            assert!(other.keys().eq(reference.keys()), "chiavi diverse: {name}");
+            for (key, value) in &other {
+                assert!(!value.is_empty(), "{name}: {key} vuoto");
+                assert_eq!(
+                    value.matches("{}").count(),
+                    reference[key].matches("{}").count(),
+                    "{name}: {key}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn all_locale_json_files_parse_cleanly() {

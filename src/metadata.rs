@@ -1,7 +1,11 @@
 //! La ricodifica parte solo dai pixel. I metadati vengono reinseriti soltanto
 //! quando richiesto: nessuna copia opaca del contenitore originale.
-use anyhow::{Context, Result};
-use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageEncoder, ImageFormat};
+use crate::{
+    color::{self, Outcome},
+    i18n,
+};
+use anyhow::Result;
+use image::{metadata::Orientation, DynamicImage, ImageDecoder, ImageEncoder};
 use std::path::Path;
 
 #[derive(Default)]
@@ -11,27 +15,46 @@ pub struct Metadata {
     pub warnings: Vec<String>,
 }
 
+impl Metadata {
+    pub fn warn(&mut self, text: &str) {
+        self.warnings.push(text.to_owned());
+    }
+}
+
+/// Decodifica un'immagine. Il profilo ICC è sempre letto, anche quando i
+/// metadati vanno rimossi: serve a convertire i colori in sRGB.
 pub fn decode(path: &Path, strip: bool) -> Result<(DynamicImage, Metadata)> {
     let (image, _, metadata) = decode_with_format(path, strip)?;
     Ok((image, metadata))
 }
 
-pub fn decode_with_format(
-    path: &Path,
-    strip: bool,
-) -> Result<(DynamicImage, ImageFormat, Metadata)> {
+pub fn decode_with_format(path: &Path, strip: bool) -> Result<(DynamicImage, String, Metadata)> {
+    if crate::heic::is_heic(path) {
+        let converted = crate::heic::to_png(path)?;
+        let (image, _, metadata) = decode_native(&converted.path().join("image.png"), strip)?;
+        return Ok((image, crate::heic::FORMAT.into(), metadata));
+    }
+    decode_native(path, strip)
+}
+
+fn decode_native(path: &Path, strip: bool) -> Result<(DynamicImage, String, Metadata)> {
     let reader = crate::importer::reader(path)?;
-    let format = reader.format().context("Formato sconosciuto")?;
+    let Some(format) = reader.format() else {
+        anyhow::bail!(i18n::tr().err_decode);
+    };
     let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation()?;
-    let mut metadata = Metadata::default();
+    let mut metadata = Metadata {
+        icc: decoder
+            .icc_profile()
+            .unwrap_or_default()
+            .or_else(|| tiff_icc(path, format)),
+        ..Default::default()
+    };
     if !strip {
         metadata.exif = decoder.exif_metadata()?;
-        metadata.icc = decoder.icc_profile()?;
         if decoder.xmp_metadata()?.is_some() {
-            metadata
-                .warnings
-                .push("XMP non conservato dall'encoder.".into());
+            metadata.warn(i18n::tr().warn_xmp);
         }
         if let Some(exif) = &mut metadata.exif {
             // Evita che un visualizzatore ruoti nuovamente i pixel già orientati.
@@ -40,36 +63,50 @@ pub fn decode_with_format(
     }
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Ok((image, format, metadata))
+    Ok((image, format!("{format:?}"), metadata))
 }
 
-pub fn apply(encoder: &mut impl ImageEncoder, metadata: &mut Metadata) {
+/// Nei TIFF piccoli `image` applica ai tag un limite proporzionale ai pixel e
+/// ignora in silenzio un profilo più grande: qui si legge direttamente.
+fn tiff_icc(path: &Path, format: image::ImageFormat) -> Option<Vec<u8>> {
+    if format != image::ImageFormat::Tiff {
+        return None;
+    }
+    let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    tiff::decoder::Decoder::new(file)
+        .ok()?
+        .get_tag_u8_vec(tiff::tags::Tag::IccProfile)
+        .ok()
+}
+
+/// Allinea pixel e profilo: se il profilo non verrà salvato nel file di
+/// uscita, i colori passano prima in sRGB.
+pub fn settle_color(image: DynamicImage, metadata: &mut Metadata, keep_icc: bool) -> DynamicImage {
+    let Some(icc) = metadata.icc.take() else {
+        return image;
+    };
+    if keep_icc {
+        if color::matches_pixels(&image, &icc) {
+            metadata.icc = Some(icc);
+        }
+        return image;
+    }
+    match color::to_srgb(image, &icc) {
+        Outcome::Srgb(image) | Outcome::Unrelated(image) | Outcome::Unknown(image) => image,
+    }
+}
+
+pub fn apply_exif(encoder: &mut impl ImageEncoder, metadata: &mut Metadata) {
     if let Some(exif) = &metadata.exif {
         if encoder.set_exif_metadata(exif.clone()).is_err() {
-            metadata
-                .warnings
-                .push("EXIF non supportato dal formato di output: non conservato.".into());
-        }
-    }
-    if let Some(icc) = &metadata.icc {
-        if encoder.set_icc_profile(icc.clone()).is_err() {
-            metadata
-                .warnings
-                .push("ICC non supportato dal formato di output: non conservato.".into());
+            unsupported_exif(metadata);
         }
     }
 }
 
-pub fn unsupported(metadata: &mut Metadata) {
+pub fn unsupported_exif(metadata: &mut Metadata) {
     if metadata.exif.is_some() {
-        metadata
-            .warnings
-            .push("EXIF non conservato da questo encoder.".into());
-    }
-    if metadata.icc.is_some() {
-        metadata
-            .warnings
-            .push("ICC non conservato da questo encoder.".into());
+        metadata.warn(i18n::tr().warn_exif);
     }
 }
 

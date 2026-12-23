@@ -3,12 +3,16 @@
 //! dei CDN, verifica con richieste parziali, download concorrente e, in
 //! modalità sito, crawler BFS che rispetta robots.txt.
 
+use crate::{
+    compressor::{guarded, output_temp},
+    i18n,
+};
 use anyhow::{bail, Context, Result};
 use image::RgbaImage;
 use regex::Regex;
 use scraper::{Html, Selector};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -19,6 +23,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use ureq::ResponseExt;
 use url::Url;
 
 /// User-Agent di browser puro, senza suffissi: alcuni WAF rispondono 403
@@ -115,7 +120,7 @@ fn request(
     }
     request
         .call()
-        .with_context(|| format!("Richiesta verso {url}"))
+        .with_context(|| i18n::fill(i18n::tr().web_err_request, &[&url]))
 }
 
 fn read_body(response: &mut ureq::http::Response<ureq::Body>, limit: u64) -> Result<Vec<u8>> {
@@ -125,7 +130,7 @@ fn read_body(response: &mut ureq::http::Response<ureq::Body>, limit: u64) -> Res
         .as_reader()
         .take(limit)
         .read_to_end(&mut bytes)
-        .with_context(|| "Lettura della risposta interrotta")?;
+        .context(i18n::tr().web_err_read)?;
     Ok(bytes)
 }
 
@@ -137,8 +142,10 @@ fn header(response: &ureq::http::Response<ureq::Body>, name: &str) -> Option<Str
         .map(str::to_ascii_lowercase)
 }
 
-/// Scarica una pagina HTML. Il crawler accetta solo risposte text/html.
-fn fetch_page(agent: &ureq::Agent, url: &Url) -> Result<String> {
+/// Scarica una pagina HTML e restituisce anche l'indirizzo finale dopo gli
+/// eventuali redirect: è quello su cui si risolvono i collegamenti relativi.
+/// Il crawler accetta solo risposte text/html.
+fn fetch_page(agent: &ureq::Agent, url: &Url) -> Result<(String, Url)> {
     let mut response = request(agent, url, ACCEPT_HTML, None, None)?;
     let status = response.status().as_u16();
     if status >= 400 {
@@ -146,10 +153,22 @@ fn fetch_page(agent: &ureq::Agent, url: &Url) -> Result<String> {
     }
     let content_type = header(&response, "content-type").unwrap_or_default();
     if !content_type.starts_with("text/html") {
-        bail!("non è una pagina HTML ({content_type})");
+        bail!(i18n::fill(i18n::tr().web_err_not_html, &[&content_type]));
     }
+    let landed = Url::parse(&response.get_uri().to_string()).unwrap_or_else(|_| url.clone());
     let bytes = read_body(&mut response, PAGE_LIMIT)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), landed))
+}
+
+/// Base dei collegamenti relativi: <base href> se presente, altrimenti la pagina.
+fn link_base(document: &Html, page: &Url) -> Url {
+    static BASE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("base[href]").unwrap());
+    document
+        .select(&BASE)
+        .next()
+        .and_then(|element| element.value().attr("href"))
+        .and_then(|href| page.join(href).ok())
+        .unwrap_or_else(|| page.clone())
 }
 
 // ---------------------------------------------------------------------------
@@ -165,10 +184,14 @@ struct Candidate {
     page: Url,
 }
 
+/// Candidati già raccolti: URL a dimensione piena → posizione nell'elenco.
+type Seen = HashMap<String, usize>;
+
 fn push_candidate(
     candidates: &mut Vec<Candidate>,
-    seen: &mut HashSet<String>,
+    seen: &mut Seen,
     raw: &str,
+    base: &Url,
     page: &Url,
 ) {
     let raw = raw.trim();
@@ -176,16 +199,27 @@ fn push_candidate(
         return;
     }
     // Risolve i percorsi relativi e scarta data:, blob: e schemi non http.
-    let Ok(absolute) = page.join(raw) else {
+    let Ok(absolute) = base.join(raw) else {
         return;
     };
     if !matches!(absolute.scheme(), "http" | "https") {
         return;
     }
     let full = full_size(&absolute);
-    if !seen.insert(full.to_string()) {
+    if let Some(&index) = seen.get(full.as_str()) {
+        // Stessa foto in un'altra misura: se l'originale non fosse
+        // disponibile, si ripiega sulla variante più grande.
+        let known = &mut candidates[index];
+        let better = known
+            .fallback
+            .as_ref()
+            .is_none_or(|current| declared_area(&absolute) > declared_area(current));
+        if absolute != full && better {
+            known.fallback = Some(absolute);
+        }
         return;
     }
+    seen.insert(full.to_string(), candidates.len());
     if full == absolute {
         candidates.push(Candidate {
             primary: absolute,
@@ -206,12 +240,7 @@ fn push_candidate(
 /// su <img> e <picture><source>, i <a> che puntano a file immagine, i
 /// background-image CSS (attributi style e blocchi <style>) e i meta
 /// og:image/twitter:image.
-fn collect_from_html(
-    html: &str,
-    page: &Url,
-    candidates: &mut Vec<Candidate>,
-    seen: &mut HashSet<String>,
-) {
+fn collect_from_html(html: &str, page: &Url, candidates: &mut Vec<Candidate>, seen: &mut Seen) {
     static IMG: LazyLock<Selector> = LazyLock::new(|| Selector::parse("img").unwrap());
     static SOURCE: LazyLock<Selector> = LazyLock::new(|| Selector::parse("source").unwrap());
     static ANCHOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a[href]").unwrap());
@@ -223,6 +252,7 @@ fn collect_from_html(
         LazyLock::new(|| Selector::parse(r#"link[rel="image_src"][href]"#).unwrap());
 
     let document = Html::parse_document(html);
+    let base = &link_base(&document, page);
 
     for element in document.select(&IMG) {
         for attribute in [
@@ -238,50 +268,50 @@ fn collect_from_html(
             "data-image",
         ] {
             if let Some(value) = element.value().attr(attribute) {
-                push_candidate(candidates, seen, value, page);
+                push_candidate(candidates, seen, value, base, page);
             }
         }
         for attribute in ["srcset", "data-srcset", "data-lazy-srcset"] {
             if let Some(url) = element.value().attr(attribute).and_then(best_srcset) {
-                push_candidate(candidates, seen, &url, page);
+                push_candidate(candidates, seen, &url, base, page);
             }
         }
     }
     for element in document.select(&SOURCE) {
         for attribute in ["srcset", "data-srcset", "data-lazy-srcset"] {
             if let Some(url) = element.value().attr(attribute).and_then(best_srcset) {
-                push_candidate(candidates, seen, &url, page);
+                push_candidate(candidates, seen, &url, base, page);
             }
         }
     }
     for element in document.select(&VIDEO) {
         if let Some(poster) = element.value().attr("poster") {
-            push_candidate(candidates, seen, poster, page);
+            push_candidate(candidates, seen, poster, base, page);
         }
     }
     for element in document.select(&LINK_IMG) {
         if let Some(href) = element.value().attr("href") {
-            push_candidate(candidates, seen, href, page);
+            push_candidate(candidates, seen, href, base, page);
         }
     }
     for element in document.select(&ANCHOR) {
         if let Some(href) = element.value().attr("href") {
             if looks_like_image(href) {
-                push_candidate(candidates, seen, href, page);
+                push_candidate(candidates, seen, href, base, page);
             }
         }
     }
     for element in document.select(&STYLED) {
         if let Some(style) = element.value().attr("style") {
             for url in css_urls(style) {
-                push_candidate(candidates, seen, &url, page);
+                push_candidate(candidates, seen, &url, base, page);
             }
         }
     }
     for element in document.select(&STYLE_BLOCK) {
         let css = element.text().collect::<String>();
         for url in css_urls(&css) {
-            push_candidate(candidates, seen, &url, page);
+            push_candidate(candidates, seen, &url, base, page);
         }
     }
     for element in document.select(&META) {
@@ -295,7 +325,7 @@ fn collect_from_html(
             "og:image" | "og:image:secure_url" | "twitter:image" | "twitter:image:src"
         ) {
             if let Some(content) = value.attr("content") {
-                push_candidate(candidates, seen, content, page);
+                push_candidate(candidates, seen, content, base, page);
             }
         }
     }
@@ -391,16 +421,19 @@ pub fn looks_like_image(href: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Ricostruisce l'URL dell'originale da una miniatura del CDN: rimuove i
-/// suffissi con le dimensioni nel nome file (WordPress "-300x200.jpg" e
-/// "-scaled", Shopify "_1024x1024…") e i parametri di trasformazione
-/// della query (?w=&h=&fit=&resize=&quality=). Restituisce None quando
-/// l'URL è già in forma piena.
+/// suffissi con le dimensioni in fondo al nome file (WordPress "-300x200.jpg"
+/// e "-scaled", Shopify "_1024x1024_crop_center@2x") e i parametri di
+/// trasformazione della query (?w=&h=&fit=&resize=&quality=). Una misura in
+/// mezzo al nome ("mare_1920x1080_alba.jpg") fa parte del nome: toglierla
+/// confonderebbe foto diverse. Restituisce None quando l'URL è già pieno.
 pub fn upgraded(url: &Url) -> Option<Url> {
     static SCALED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-scaled$").unwrap());
-    static SIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-_]\d+x\d+.*$").unwrap());
-    const SIZE_PARAMS: [&str; 9] = [
-        "w", "h", "width", "height", "fit", "resize", "quality", "q", "s",
-    ];
+    static SIZED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[-_]\d+x\d+(?:_crop_(?:center|top|bottom|left|right))?(?:@\dx)?$").unwrap()
+    });
+    const SIZE_PARAMS: [&str; 7] = ["w", "h", "width", "height", "fit", "resize", "quality"];
+    // Da sole sono ambigue: "?s=1" o "?q=3" può indicare quale foto mostrare.
+    const WEAK_PARAMS: [&str; 2] = ["q", "s"];
 
     let mut result = url.clone();
     let mut changed = false;
@@ -431,11 +464,17 @@ pub fn upgraded(url: &Url) -> Option<Url> {
     }
 
     if let Some(query) = url.query() {
+        let key_of = |pair: &str| pair.split('=').next().unwrap_or("").to_ascii_lowercase();
+        let resized = query
+            .split('&')
+            .any(|pair| SIZE_PARAMS.contains(&key_of(pair).as_str()));
         let mut kept: Vec<&str> = Vec::new();
         let mut dropped = false;
         for pair in query.split('&') {
-            let key = pair.split('=').next().unwrap_or("").to_ascii_lowercase();
-            if SIZE_PARAMS.contains(&key.as_str()) {
+            let key = key_of(pair);
+            if SIZE_PARAMS.contains(&key.as_str())
+                || (resized && WEAK_PARAMS.contains(&key.as_str()))
+            {
                 dropped = true;
             } else {
                 kept.push(pair);
@@ -451,6 +490,28 @@ pub fn upgraded(url: &Url) -> Option<Url> {
         }
     }
     changed.then_some(result)
+}
+
+/// Area in pixel dichiarata dall'URL (nome file o parametri), 0 se assente.
+fn declared_area(url: &Url) -> u64 {
+    static SIZE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[-_](\d+)x(\d+)").unwrap());
+    let number = |text: &str| text.parse::<u64>().unwrap_or(0);
+    let named = SIZE
+        .captures_iter(url.path())
+        .last()
+        .map_or(0, |size| number(&size[1]).saturating_mul(number(&size[2])));
+    let side = |names: [&str; 2]| {
+        url.query_pairs()
+            .find(|(key, _)| names.contains(&key.to_ascii_lowercase().as_str()))
+            .map_or(0, |(_, value)| number(&value))
+    };
+    let (width, height) = (side(["w", "width"]), side(["h", "height"]));
+    // Con un solo lato noto si presume un quadrato: basta per confrontare.
+    let queried = match (width, height) {
+        (0, side) | (side, 0) => side.saturating_mul(side),
+        _ => width.saturating_mul(height),
+    };
+    named.max(queried)
 }
 
 /// Chiave di deduplicazione: la forma a dimensione piena, così la miniatura
@@ -549,28 +610,20 @@ fn decode_preview(bytes: &[u8]) -> Option<RgbaImage> {
 }
 
 /// Impronta digitale per la deduplicazione: due voci con identici
-/// larghezza × altezza × byte × formato sono la stessa foto servita da
-/// URL diversi.
-type Fingerprint = (u32, u32, u64, String);
+/// dimensioni, peso e byte iniziali sono la stessa foto servita da URL diversi.
+/// Il contenuto serve perché due BMP della stessa misura pesano sempre uguale.
+type Fingerprint = (u32, u32, u64, u64);
 
-fn probe_candidate(
+/// Verifica un URL: None se non risponde con un'immagine utilizzabile (errore
+/// HTTP, ma anche una pagina HTML restituita al posto del file mancante).
+fn probe_url(
     agent: &ureq::Agent,
-    candidate: &Candidate,
-    options: &ScanOptions,
-    fingerprints: &Mutex<HashSet<Fingerprint>>,
-    folder: Option<&str>,
-) -> Result<Option<WebImage>> {
-    let mut partial = fetch_partial(agent, &candidate.primary, &candidate.page)?;
-    let mut used = candidate.primary.clone();
+    url: &Url,
+    page: &Url,
+) -> Result<Option<(Partial, String, [u32; 2])>> {
+    let partial = fetch_partial(agent, url, page)?;
     if partial.status >= 400 {
-        let Some(fallback) = &candidate.fallback else {
-            return Ok(None);
-        };
-        partial = fetch_partial(agent, fallback, &candidate.page)?;
-        if partial.status >= 400 {
-            return Ok(None);
-        }
-        used = fallback.clone();
+        return Ok(None);
     }
     if let Some(content_type) = &partial.content_type {
         let allowed = content_type.starts_with("image/")
@@ -580,7 +633,25 @@ fn probe_candidate(
             return Ok(None);
         }
     }
-    let Some((format, dimensions)) = image_header(&partial.bytes) else {
+    Ok(image_header(&partial.bytes).map(|(format, dimensions)| (partial, format, dimensions)))
+}
+
+fn probe_candidate(
+    agent: &ureq::Agent,
+    candidate: &Candidate,
+    options: &ScanOptions,
+    fingerprints: &Mutex<HashSet<Fingerprint>>,
+    folder: Option<&str>,
+) -> Result<Option<WebImage>> {
+    let first = probe_url(agent, &candidate.primary, &candidate.page);
+    let (found, used) = match (first, &candidate.fallback) {
+        (Ok(Some(found)), _) => (Some(found), &candidate.primary),
+        // L'originale è solo un'ipotesi: qualunque problema porta alla miniatura.
+        (_, Some(fallback)) => (probe_url(agent, fallback, &candidate.page)?, fallback),
+        (first, None) => (first?, &candidate.primary),
+    };
+    let used = used.clone();
+    let Some((partial, format, dimensions)) = found else {
         return Ok(None);
     };
     // Su risposte 200 chunked senza Content-Length, usa i byte già letti come limite inferiore.
@@ -596,7 +667,8 @@ fn probe_candidate(
     }
     {
         let mut seen = fingerprints.lock().unwrap();
-        if !seen.insert((dimensions[0], dimensions[1], total, format.clone())) {
+        let content = hash_of(&partial.bytes);
+        if !seen.insert((dimensions[0], dimensions[1], total, content)) {
             return Ok(None);
         }
     }
@@ -680,10 +752,8 @@ pub fn download(
     tx: SyncSender<DownloadEvent>,
 ) {
     if let Err(err) = fs::create_dir_all(dir) {
-        let _ = tx.send(DownloadEvent::Error(format!(
-            "Creazione della cartella {}: {err:#}",
-            dir.display()
-        )));
+        let folder = i18n::fill(i18n::tr().web_err_folder, &[&dir.display()]);
+        let _ = tx.send(DownloadEvent::Error(format!("{folder}: {err:#}")));
         let _ = tx.send(DownloadEvent::Finished { cancelled: false });
         return;
     }
@@ -691,7 +761,7 @@ pub fn download(
     let dir = dir.to_path_buf();
     let worker_tx = tx.clone();
     pool(images, cancel, move |image| {
-        match download_one(&agent, &image, &dir) {
+        match guarded(|| download_one(&agent, &image, &dir)) {
             Ok(path) => {
                 let _ = worker_tx.send(DownloadEvent::Saved(path));
             }
@@ -721,13 +791,13 @@ fn download_one(agent: &ureq::Agent, image: &WebImage, dir: &Path) -> Result<Pat
         None => dir.to_path_buf(),
     };
     fs::create_dir_all(&target_dir)
-        .with_context(|| format!("Creazione della cartella {}", target_dir.display()))?;
+        .with_context(|| i18n::fill(i18n::tr().web_err_folder, &[&target_dir.display()]))?;
     let content_type = header(&response, "content-type");
     let (stem, extension) = file_parts(&image.url, &image.format, content_type.as_deref());
-    let mut temp = tempfile::NamedTempFile::new_in(&target_dir)
-        .with_context(|| format!("Cartella {} non scrivibile", target_dir.display()))?;
+    let mut temp = output_temp(&target_dir)
+        .with_context(|| i18n::fill(i18n::tr().web_err_folder, &[&target_dir.display()]))?;
     std::io::copy(&mut response.body_mut().as_reader(), temp.as_file_mut())
-        .with_context(|| format!("Download di {} interrotto", image.url))?;
+        .with_context(|| i18n::fill(i18n::tr().web_err_download, &[&image.url]))?;
     temp.as_file().sync_all()?;
     persist_with_numbering(temp, &target_dir, &stem, &extension)
 }
@@ -754,7 +824,7 @@ fn persist_with_numbering(
             Err(err) => return Err(err.error.into()),
         }
     }
-    bail!("Troppe collisioni di nomi nella cartella di download")
+    bail!(i18n::tr().err_name_collisions)
 }
 
 /// Nome file unico nella sessione di download: "foto.jpg", "foto (2).jpg", …
@@ -830,9 +900,13 @@ fn extension_for(format: &str, content_type: Option<&str>) -> &'static str {
 }
 
 fn url_hash(url: &Url) -> u64 {
-    use std::hash::{Hash, Hasher};
+    hash_of(url.as_str())
+}
+
+fn hash_of(value: impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    url.as_str().hash(&mut hasher);
+    value.hash(&mut hasher);
     hasher.finish()
 }
 
@@ -850,29 +924,42 @@ pub struct Robots {
 struct Rule {
     allow: bool,
     pattern: String,
-    regex: Regex,
 }
 
 impl Rule {
     fn new(allow: bool, pattern: &str) -> Self {
-        // '*' è un jolly, '$' ancora la fine del percorso.
-        let end_anchored = pattern.strip_suffix('$');
-        let body = end_anchored.unwrap_or(pattern);
-        let mut expression = String::from("^");
-        for character in body.chars() {
-            if character == '*' {
-                expression.push_str(".*");
-            } else {
-                expression.push_str(&regex::escape(&character.to_string()));
-            }
-        }
-        if end_anchored.is_some() {
-            expression.push('$');
-        }
         Self {
             allow,
             pattern: pattern.to_string(),
-            regex: Regex::new(&expression).unwrap(),
+        }
+    }
+
+    /// '*' è un jolly, '$' finale ancora la fine del percorso. Il confronto è
+    /// diretto, senza espressioni regolari: robots.txt arriva dalla rete e un
+    /// modello enorme non deve poter esaurire memoria o far fallire l'analisi.
+    fn matches(&self, target: &str) -> bool {
+        let (body, anchored) = match self.pattern.strip_suffix('$') {
+            Some(body) => (body, true),
+            None => (self.pattern.as_str(), false),
+        };
+        let mut parts = body.split('*');
+        let Some(mut rest) = target.strip_prefix(parts.next().unwrap_or_default()) else {
+            return false;
+        };
+        let parts: Vec<&str> = parts.collect();
+        let Some((last, middle)) = parts.split_last() else {
+            return !anchored || rest.is_empty();
+        };
+        for part in middle {
+            match rest.find(part) {
+                Some(at) => rest = &rest[at + part.len()..],
+                None => return false,
+            }
+        }
+        if anchored {
+            rest.ends_with(last)
+        } else {
+            rest.contains(last)
         }
     }
 }
@@ -976,7 +1063,7 @@ impl Robots {
         // Vince la regola col pattern originale più lungo.
         let mut best: Option<&Rule> = None;
         for rule in &self.rules {
-            if rule.regex.is_match(&target)
+            if rule.matches(&target)
                 && best.is_none_or(|current| rule.pattern.len() > current.pattern.len())
             {
                 best = Some(rule);
@@ -1003,12 +1090,13 @@ fn same_origin(one: &Url, other: &Url) -> bool {
 fn page_links(html: &str, page: &Url) -> Vec<Url> {
     static ANCHOR: LazyLock<Selector> = LazyLock::new(|| Selector::parse("a[href]").unwrap());
     let document = Html::parse_document(html);
+    let base = link_base(&document, page);
     let mut links = Vec::new();
     for element in document.select(&ANCHOR) {
         let Some(href) = element.value().attr("href") else {
             continue;
         };
-        let Ok(mut absolute) = page.join(href) else {
+        let Ok(mut absolute) = base.join(href) else {
             continue;
         };
         if !matches!(absolute.scheme(), "http" | "https") {
@@ -1051,6 +1139,23 @@ fn downloadable(url: &Url) -> bool {
             | "json"
             | "ico"
     )
+}
+
+/// Se l'indirizzo iniziale rimanda a un altro host («sito.it» → «www.sito.it»)
+/// il sito da visitare è quello di arrivo, con il suo robots.txt.
+fn resolve_start(agent: &ureq::Agent, start: &Url) -> (Url, Robots) {
+    let robots = Robots::load(agent, start);
+    if robots.allowed(start) {
+        if let Ok(response) = request(agent, start, ACCEPT_HTML, None, None) {
+            if let Ok(landed) = Url::parse(&response.get_uri().to_string()) {
+                if !same_origin(start, &landed) {
+                    let robots = Robots::load(agent, &landed);
+                    return (landed, robots);
+                }
+            }
+        }
+    }
+    (start.clone(), robots)
 }
 
 /// Visita il sito in ampiezza (BFS) partendo dall'URL dato: stesso host,
@@ -1132,14 +1237,22 @@ fn crawl(
                 }
                 *last = Some(Instant::now());
             }
-            if let Ok(html) = fetch_page(&agent, &url) {
-                for link in page_links(&html, &url) {
-                    let mut guard = shared.0.lock().unwrap();
-                    if guard.queued.insert(link.to_string()) {
-                        guard.queue.push_back(link);
+            // Un redirect può uscire dal sito, finire su una pagina vietata
+            // da robots.txt o tornare su una già vista.
+            if let Ok((html, landed)) = fetch_page(&agent, &url) {
+                let fresh = landed == url
+                    || (same_origin(&url, &landed)
+                        && robots.allowed(&landed)
+                        && shared.0.lock().unwrap().queued.insert(landed.to_string()));
+                if fresh {
+                    for link in page_links(&html, &landed) {
+                        let mut guard = shared.0.lock().unwrap();
+                        if guard.queued.insert(link.to_string()) {
+                            guard.queue.push_back(link);
+                        }
                     }
+                    pages.lock().unwrap().push((landed, html));
                 }
-                pages.lock().unwrap().push((url, html));
             }
             shared.0.lock().unwrap().inflight -= 1;
             shared.1.notify_all();
@@ -1255,22 +1368,25 @@ pub fn scan_many(
             String::new()
         };
         let mut candidates: Vec<Candidate> = Vec::new();
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen = Seen::new();
 
         if options.crawl_site {
-            let _ = tx.send(ScanEvent::Status(format!("{prefix}Lettura di robots.txt…")));
-            let robots = Arc::new(Robots::load(&agent, start));
             let _ = tx.send(ScanEvent::Status(format!(
-                "{prefix}Analisi del sito in corso (al massimo {} pagine)…",
-                options.max_pages
+                "{prefix}{}",
+                i18n::tr().web_robots
             )));
-            for (page, html) in crawl(&agent, start, options.max_pages, &robots, cancel) {
+            let (start, robots) = resolve_start(&agent, start);
+            let robots = Arc::new(robots);
+            let status = i18n::fill(i18n::tr().web_crawling, &[&options.max_pages]);
+            let _ = tx.send(ScanEvent::Status(format!("{prefix}{status}")));
+            for (page, html) in crawl(&agent, &start, options.max_pages, &robots, cancel) {
                 collect_from_html(&html, &page, &mut candidates, &mut seen);
             }
         } else {
-            let _ = tx.send(ScanEvent::Status(format!("{prefix}Analisi di {start}…")));
+            let status = i18n::fill(i18n::tr().web_scanning, &[start]);
+            let _ = tx.send(ScanEvent::Status(format!("{prefix}{status}")));
             match fetch_page(&agent, start) {
-                Ok(html) => collect_from_html(&html, start, &mut candidates, &mut seen),
+                Ok((html, page)) => collect_from_html(&html, &page, &mut candidates, &mut seen),
                 Err(err) => {
                     let _ = tx.send(ScanEvent::Error(format!("{start}: {err:#}")));
                 }
@@ -1281,10 +1397,8 @@ pub fn scan_many(
             continue;
         }
         total_candidates += candidates.len();
-        let _ = tx.send(ScanEvent::Status(format!(
-            "{prefix}Trovate {} immagini uniche, verifica in corso…",
-            candidates.len()
-        )));
+        let status = i18n::fill(i18n::tr().web_found, &[&candidates.len()]);
+        let _ = tx.send(ScanEvent::Status(format!("{prefix}{status}")));
 
         let fingerprints = Arc::new(Mutex::new(HashSet::<Fingerprint>::new()));
         let options = options.clone();
@@ -1292,27 +1406,29 @@ pub fn scan_many(
         let worker_agent = Arc::clone(&agent);
         let folder = folder.clone();
         pool(candidates, cancel, move |candidate| {
-            match probe_candidate(
-                &worker_agent,
-                &candidate,
-                &options,
-                &fingerprints,
-                folder.as_deref(),
-            ) {
+            match guarded(|| {
+                probe_candidate(
+                    &worker_agent,
+                    &candidate,
+                    &options,
+                    &fingerprints,
+                    folder.as_deref(),
+                )
+            }) {
                 Ok(Some(image)) => {
                     let _ = worker_tx.send(ScanEvent::Image(Box::new(image)));
                 }
                 Ok(None) => {}
                 Err(err) => {
-                    let _ = worker_tx
-                        .send(ScanEvent::Error(format!("{}: {err:#}", candidate.primary)));
+                    let _ =
+                        worker_tx.send(ScanEvent::Error(format!("{}: {err:#}", candidate.primary)));
                 }
             }
         });
     }
 
     if total_candidates == 0 && !cancel.load(Ordering::Relaxed) {
-        let _ = tx.send(ScanEvent::Status("Nessuna immagine trovata.".into()));
+        let _ = tx.send(ScanEvent::Status(i18n::tr().web_none_found.into()));
     }
     let _ = tx.send(ScanEvent::Finished);
 }
@@ -1385,7 +1501,7 @@ mod tests {
         </body></html>"#;
         let page = url("https://esempio.it/gallery/pagina/");
         let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = Seen::new();
         collect_from_html(html, &page, &mut candidates, &mut seen);
 
         let primaries: Vec<String> = candidates.iter().map(|c| c.primary.to_string()).collect();
@@ -1425,7 +1541,7 @@ mod tests {
         let html = r#"<img src="a-150x150.jpg"><img src="a.jpg">"#;
         let page = url("https://sito.it/");
         let mut candidates = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = Seen::new();
         collect_from_html(html, &page, &mut candidates, &mut seen);
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].primary.path(), "/a.jpg");
@@ -1562,6 +1678,7 @@ mod tests {
         match code {
             200 => "200 OK",
             206 => "206 Partial Content",
+            302 => "302 Found",
             404 => "404 Not Found",
             _ => "500 Internal Server Error",
         }
@@ -1636,6 +1753,9 @@ mod tests {
                                 body.len()
                             ),
                         )
+                    } else if status == 302 {
+                        // Per i redirect il «content type» è la destinazione.
+                        (status, format!("Location: {content_type}\r\n"))
                     } else {
                         (status, String::new())
                     };
@@ -2020,9 +2140,136 @@ mod tests {
             }
         }
         assert_eq!(saved.len(), 2);
-        assert!(dir.path().join(&expected_folders[0]).join("uno.png").exists());
+        assert!(dir
+            .path()
+            .join(&expected_folders[0])
+            .join("uno.png")
+            .exists());
         assert!(!dir.path().join(&expected_folders[1]).exists());
-        assert!(dir.path().join(&expected_folders[2]).join("due.png").exists());
+        assert!(dir
+            .path()
+            .join(&expected_folders[2])
+            .join("due.png")
+            .exists());
         shutdown(&server);
+    }
+
+    const NO_LIMITS: ScanOptions = ScanOptions {
+        crawl_site: false,
+        max_pages: 10,
+        min_kb: 0,
+        min_width: 0,
+        min_height: 0,
+    };
+
+    fn candidates_in(html: &str) -> Vec<Candidate> {
+        let mut candidates = Vec::new();
+        let page = url("https://sito.it/");
+        collect_from_html(html, &page, &mut candidates, &mut Seen::new());
+        candidates
+    }
+
+    #[test]
+    fn different_photos_with_a_size_in_the_name_are_all_kept() {
+        let found = candidates_in(
+            r#"<img src="wall_1920x1080_mare.jpg"><img src="wall_1920x1080_monte.jpg">
+               <img src="/img.php?s=1"><img src="/img.php?s=2"><img src="/p.jpg?q=70&w=300">"#,
+        );
+        assert_eq!(found.len(), 5, "{found:?}");
+        assert_eq!(found[4].primary.as_str(), "https://sito.it/p.jpg");
+    }
+
+    #[test]
+    fn largest_variant_is_the_fallback() {
+        let found = candidates_in(
+            r#"<img src="a-300x200.jpg"><img src="a-1200x800.jpg"><img src="a-150x150.jpg">"#,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].fallback.as_ref().map(Url::path),
+            Some("/a-1200x800.jpg")
+        );
+    }
+
+    #[test]
+    fn html_error_page_with_status_200_falls_back_to_the_thumbnail() {
+        let server = spawn_server(vec![
+            ("/g", 200, "text/html", b"<img src='/a-90x60.png'>".to_vec()),
+            ("/a.png", 200, "text/html", b"<p>non trovato</p>".to_vec()),
+            ("/a-90x60.png", 200, "image/png", png_bytes(90, 60)),
+        ]);
+        let (images, errors) = run_scan(&server.base.join("/g").unwrap(), &NO_LIMITS);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].url.path(), "/a-90x60.png");
+        shutdown(&server);
+    }
+
+    #[test]
+    fn relative_links_follow_redirects_and_base_href() {
+        let server = spawn_server(vec![
+            ("/start", 302, "/galleria/estate/", Vec::new()),
+            (
+                "/galleria/estate/",
+                200,
+                "text/html",
+                b"<img src='foto.png'>".to_vec(),
+            ),
+            (
+                "/galleria/estate/foto.png",
+                200,
+                "image/png",
+                png_bytes(9, 9),
+            ),
+            (
+                "/base",
+                200,
+                "text/html",
+                b"<base href='/altrove/'><img src='foto.png'>".to_vec(),
+            ),
+            ("/altrove/foto.png", 200, "image/png", png_bytes(8, 8)),
+        ]);
+        for crawl_site in [false, true] {
+            let options = ScanOptions {
+                crawl_site,
+                ..NO_LIMITS
+            };
+            for (start, expected) in [
+                ("/start", "/galleria/estate/foto.png"),
+                ("/base", "/altrove/foto.png"),
+            ] {
+                let (images, errors) = run_scan(&server.base.join(start).unwrap(), &options);
+                assert!(errors.is_empty(), "{errors:?}");
+                assert_eq!(images.len(), 1, "{start}");
+                assert_eq!(images[0].url.path(), expected);
+            }
+        }
+        shutdown(&server);
+    }
+
+    #[test]
+    fn crawl_moves_to_the_host_the_start_page_redirects_to() {
+        let site = spawn_server(vec![
+            ("/", 200, "text/html", b"<a href='/due'>x</a>".to_vec()),
+            ("/due", 200, "text/html", b"<img src='/x.png'>".to_vec()),
+            ("/x.png", 200, "image/png", png_bytes(9, 9)),
+        ]);
+        let alias = spawn_server(vec![("/", 302, site.base.as_str(), Vec::new())]);
+        let options = ScanOptions {
+            crawl_site: true,
+            ..NO_LIMITS
+        };
+        let (images, _) = run_scan(&alias.base, &options);
+        assert_eq!(images.len(), 1);
+        assert!(site.route("/robots.txt"));
+        shutdown(&alias);
+        shutdown(&site);
+    }
+
+    #[test]
+    fn huge_robots_patterns_are_handled() {
+        let text = format!("User-agent: *\nDisallow: /{}\n", "*a".repeat(400_000));
+        let robots = Robots::parse(&text, USER_AGENT);
+        assert!(robots.allowed(&url("https://sito.it/aaaa")));
     }
 }

@@ -1,3 +1,4 @@
+use crate::i18n;
 use anyhow::{bail, Context, Result};
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -42,33 +43,24 @@ impl Language {
         }
     }
 
+    /// Lingua scelta nel sistema. Le app avviate dal Finder o da Esplora file
+    /// non ricevono LANG: va chiesta alle API della piattaforma.
     pub fn system_default() -> Self {
-        for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
-            if let Ok(val) = std::env::var(var) {
-                let lower = val.trim().to_ascii_lowercase();
-                if lower.is_empty() || lower == "c" || lower == "posix" {
-                    continue;
-                }
-                return if lower.starts_with("it") {
-                    Self::It
-                } else if lower.starts_with("es") {
-                    Self::Es
-                } else if lower.starts_with("de") {
-                    Self::De
-                } else if lower.starts_with("fr") {
-                    Self::Fr
-                } else if lower.starts_with("pt") {
-                    Self::Pt
-                } else if lower.starts_with("ru") {
-                    Self::Ru
-                } else if lower.starts_with("zh") {
-                    Self::Zh
-                } else {
-                    Self::En
-                };
-            }
+        sys_locale::get_locale().map_or(Self::En, |locale| Self::from_locale(&locale))
+    }
+
+    fn from_locale(locale: &str) -> Self {
+        let language = locale.split(['-', '_', '.']).next().unwrap_or_default();
+        match language.to_ascii_lowercase().as_str() {
+            "it" => Self::It,
+            "es" => Self::Es,
+            "de" => Self::De,
+            "fr" => Self::Fr,
+            "pt" => Self::Pt,
+            "ru" => Self::Ru,
+            "zh" => Self::Zh,
+            _ => Self::En,
         }
-        Self::En
     }
 }
 
@@ -127,9 +119,9 @@ impl OutputFormat {
             "Bmp" => Ok(Self::Bmp),
             "Tiff" => Ok(Self::Tiff),
             "Gif" => Ok(Self::Gif),
-            _ => bail!(
-                "Formato originale non supportato: {format}. Scegli un formato di conversione."
-            ),
+            // HEIC si può solo leggere: senza una scelta esplicita diventa JPEG.
+            crate::heic::FORMAT => Ok(Self::Jpeg),
+            _ => bail!(i18n::fill(i18n::tr().err_choose_format, &[&format])),
         }
     }
 }
@@ -277,7 +269,7 @@ impl Settings {
 
     pub fn validate(&self) -> Result<()> {
         if self.quality > 100 || self.long_edge == 0 || self.long_edge > 100_000 {
-            bail!("Qualità o dimensione non valida.");
+            bail!(i18n::tr().err_quality_or_size);
         }
         if self
             .suffix
@@ -286,7 +278,7 @@ impl Settings {
             || self.suffix.ends_with(['.', ' '])
             || self.suffix.len() > 80
         {
-            bail!("Il suffisso contiene caratteri non validi (o supera 80 byte).");
+            bail!(i18n::tr().err_suffix);
         }
         Ok(())
     }
@@ -302,7 +294,7 @@ impl Settings {
             return Ok(Self::default());
         };
         let settings: Self = serde_json::from_slice(&fs::read(source_path)?)
-            .context("Impostazioni JSON non leggibili")?;
+            .context(i18n::tr().err_settings_unreadable)?;
         settings.validate()?;
         Ok(settings)
     }
@@ -310,7 +302,7 @@ impl Settings {
     pub fn save(&self) -> Result<()> {
         self.validate()?;
         let path = settings_path()?;
-        let parent = path.parent().context("Percorso impostazioni non valido")?;
+        let parent = path.parent().context(i18n::tr().err_settings_folder)?;
         fs::create_dir_all(parent)?;
         let mut temp = tempfile::NamedTempFile::new_in(parent)?;
         temp.write_all(&serde_json::to_vec_pretty(self)?)?;
@@ -322,7 +314,7 @@ impl Settings {
 
 pub fn settings_path() -> Result<PathBuf> {
     Ok(ProjectDirs::from("it", "Marzianetto", "marzianetto")
-        .context("Cartella delle impostazioni non disponibile")?
+        .context(i18n::tr().err_settings_folder)?
         .config_dir()
         .join("settings.json"))
 }
@@ -330,7 +322,7 @@ pub fn settings_path() -> Result<PathBuf> {
 fn legacy_settings_path() -> Result<PathBuf> {
     Ok(
         ProjectDirs::from("it", "ImageCompressor", "ImageCompressor")
-            .context("Cartella delle impostazioni precedente non disponibile")?
+            .context(i18n::tr().err_settings_folder)?
             .config_dir()
             .join("settings.json"),
     )
@@ -339,6 +331,23 @@ fn legacy_settings_path() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_locale_maps_to_a_supported_language() {
+        for (locale, expected) in [
+            ("it-IT", Language::It),
+            ("it_IT.UTF-8", Language::It),
+            ("zh-Hans-CN", Language::Zh),
+            ("pt-BR", Language::Pt),
+            ("DE", Language::De),
+            ("ja-JP", Language::En),
+            // «est» (estone) non deve diventare spagnolo.
+            ("est", Language::En),
+            ("C", Language::En),
+        ] {
+            assert_eq!(Language::from_locale(locale), expected, "{locale}");
+        }
+    }
 
     #[test]
     fn rejects_path_traversal_suffix() {
@@ -465,7 +474,10 @@ mod tests {
             ..Default::default()
         };
         assert!(resize_only.has_operation());
-        assert_eq!(resize_only.action_label(Language::It), "Ridimensiona immagini");
+        assert_eq!(
+            resize_only.action_label(Language::It),
+            "Ridimensiona immagini"
+        );
         assert_eq!(resize_only.action_label(Language::En), "Resize images");
     }
 

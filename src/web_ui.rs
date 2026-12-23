@@ -127,7 +127,7 @@ impl WebImport {
                 Some(Err(mpsc::TryRecvError::Empty)) | None => break,
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.scan_rx = None;
-                    self.push_error("Analisi interrotta inaspettatamente.".into());
+                    self.push_error(i18n::tr().web_scan_interrupted.into());
                     break;
                 }
             }
@@ -146,9 +146,7 @@ impl WebImport {
                 Some(Ok(DownloadEvent::Finished { cancelled })) => {
                     self.download_rx = None;
                     if cancelled {
-                        self.push_error(
-                            "Download interrotto: importo solo i file completati.".into(),
-                        );
+                        self.push_error(i18n::tr().web_partial_import.into());
                     }
                     let paths = std::mem::take(&mut self.downloaded);
                     self.download_total = 0;
@@ -160,7 +158,7 @@ impl WebImport {
                 Some(Err(mpsc::TryRecvError::Empty)) | None => break,
                 Some(Err(mpsc::TryRecvError::Disconnected)) => {
                     self.download_rx = None;
-                    self.push_error("Download interrotto inaspettatamente.".into());
+                    self.push_error(i18n::tr().web_download_interrupted.into());
                     let paths = std::mem::take(&mut self.downloaded);
                     self.download_total = 0;
                     self.downloaded_count = 0;
@@ -202,9 +200,9 @@ impl WebImport {
 
     fn finish_scan_status(&mut self) {
         if self.items.is_empty() {
-            self.status = "Nessuna immagine utilizzabile trovata.".into();
+            self.status = i18n::tr().web_none_usable.into();
         } else {
-            self.status = format!("{} immagini pronte: seleziona e importa.", self.items.len());
+            self.status = i18n::fill(i18n::tr().web_ready, &[&self.items.len()]);
         }
     }
 
@@ -281,7 +279,7 @@ impl WebImport {
         self.folder_rx = Some(rx);
         std::thread::spawn(move || {
             let picked = rfd::FileDialog::new()
-                .set_title("Cartella di destinazione")
+                .set_title(i18n::tr().pick_destination)
                 .pick_folder();
             let _ = tx.send(picked);
         });
@@ -417,7 +415,7 @@ impl WebImport {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(&self.status);
-                if ui.button("Annulla").clicked() {
+                if ui.button(t.cancel).clicked() {
                     self.cancel_scan.store(true, Ordering::Relaxed);
                 }
             });
@@ -431,7 +429,7 @@ impl WebImport {
         if let Some(last) = self.errors.last() {
             ui.colored_label(
                 theme::DANGER,
-                egui::RichText::new(format!("Ultimo problema: {last}")).small(),
+                egui::RichText::new(i18n::fill(t.web_last_problem, &[last])).small(),
             )
             .on_hover_text(self.errors.join("\n"));
         }
@@ -548,17 +546,18 @@ impl WebImport {
                                                 );
                                                 ui.label(item.image.url.as_str());
                                                 ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "Pagina: {}",
-                                                        item.image.page
+                                                    egui::RichText::new(i18n::fill(
+                                                        i18n::tr().web_page_prefix,
+                                                        &[&item.image.page],
                                                     ))
                                                     .small()
                                                     .color(theme::MUTED),
                                                 );
                                                 if let Some(folder) = &item.image.folder {
                                                     ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "Cartella: {folder}"
+                                                        egui::RichText::new(i18n::fill(
+                                                            i18n::tr().web_folder_prefix,
+                                                            &[folder],
                                                         ))
                                                         .small()
                                                         .color(theme::BLUE),
@@ -706,19 +705,17 @@ fn parse_urls(input: &str) -> Result<Vec<url::Url>, String> {
             .ok()
             .or_else(|| url::Url::parse(&format!("https://{token}")).ok());
         let Some(url) = parsed else {
-            return Err(format!("URL non valido: {token}"));
+            return Err(i18n::fill(i18n::tr().web_bad_url, &[&token]));
         };
         if !matches!(url.scheme(), "http" | "https") {
-            return Err(format!(
-                "Sono supportati solo gli indirizzi http e https ({token})."
-            ));
+            return Err(i18n::fill(i18n::tr().web_bad_scheme, &[&token]));
         }
         if seen.insert(url.as_str().to_string()) {
             urls.push(url);
         }
     }
     if urls.is_empty() {
-        return Err("Inserisci almeno un URL valido, ad esempio https://esempio.it/galleria".into());
+        return Err(i18n::tr().web_need_url.into());
     }
     Ok(urls)
 }

@@ -1,4 +1,4 @@
-use crate::settings::Settings;
+use crate::{i18n, settings::Settings};
 use anyhow::{bail, Context, Result};
 use eframe::egui;
 use serde::Deserialize;
@@ -148,8 +148,8 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
     // Stesso filesystem: la sostituzione avviene con rinomine, non copiando sull'app.
     let stage = tempfile::Builder::new()
         .prefix(".marzianetto-update-")
-        .tempdir_in(bundle.parent().context("Cartella dell'app non valida")?)
-        .context("Non posso scrivere accanto all'app. Usa una cartella scrivibile, ad esempio ~/Applications.")?;
+        .tempdir_in(bundle.parent().context(i18n::tr().upd_app_folder)?)
+        .context(i18n::tr().upd_not_writable)?;
     let zip = stage.path().join("update.zip");
     checked(
         curl()
@@ -159,9 +159,9 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
             .arg(&zip)
             .arg(update.url),
     )
-    .context("Download non riuscito")?;
+    .context(i18n::tr().upd_download_failed)?;
     if zip.metadata()?.len() != update.size {
-        bail!("Dimensione del pacchetto non valida.");
+        bail!(i18n::tr().upd_bad_size);
     }
     let hash = checked(
         Command::new("/usr/bin/shasum")
@@ -173,7 +173,7 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
         .next()
         != Some(update.digest.as_str())
     {
-        bail!("Verifica SHA-256 non riuscita.");
+        bail!(i18n::tr().upd_bad_hash);
     }
     checked(
         Command::new("/usr/bin/ditto")
@@ -181,7 +181,7 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
             .arg(&zip)
             .arg(stage.path()),
     )
-    .context("Estrazione del pacchetto non riuscita")?;
+    .context(i18n::tr().upd_extract)?;
     let app = stage.path().join("marzianetto.app");
     let plist = app.join("Contents/Info.plist");
     for (key, expected) in [
@@ -195,7 +195,7 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
                 .arg(&plist),
         )?;
         if String::from_utf8_lossy(&actual.stdout).trim() != expected {
-            bail!("Il pacchetto scaricato non corrisponde alla release.");
+            bail!(i18n::tr().upd_mismatch);
         }
     }
     // Verifica l'integrità della firma ad hoc già prodotta dal packaging.
@@ -204,7 +204,7 @@ fn prepare(update: Update, bundle: PathBuf) -> Result<Prepared> {
             .args(["--verify", "--deep", "--strict"])
             .arg(&app),
     )
-    .context("Bundle macOS non valido")?;
+    .context(i18n::tr().upd_bad_bundle)?;
     Ok(Prepared { stage, bundle })
 }
 
@@ -213,10 +213,12 @@ const REPLACE: &str = r#"
 pid=$1
 stage=$2
 app=$3
+title=$4
+body=$5
 new="$stage/marzianetto.app"
 old="$stage/precedente.app"
 notify() {
-    /usr/bin/osascript -e 'display alert "Aggiornamento di Marzianetto non riuscito" message "Controlla la cartella dell’app o scarica la release da GitHub."'
+    /usr/bin/osascript -e 'on run argv' -e 'display alert (item 1 of argv) message (item 2 of argv)' -e 'end run' "$title" "$body"
 }
 for ((i=0; i<150; i++)); do
     kill -0 "$pid" 2>/dev/null || break
@@ -258,12 +260,14 @@ impl Prepared {
             ])
             .arg(self.stage.path())
             .arg(&self.bundle)
+            .arg(i18n::tr().upd_failed_title)
+            .arg(i18n::tr().upd_alert_body)
             .env_remove("BASH_ENV")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .context("Impossibile avviare l'installazione")?;
+            .context(i18n::tr().upd_launch)?;
         let _ = self.stage.keep();
         Ok(())
     }
@@ -312,9 +316,7 @@ impl Updater {
         self.check = installed_bundle().map(|_| worker(ctx, move || check(skipped.as_deref())));
         if self.check.is_none() {
             self.manual = false;
-            self.info = Some(
-                "Gli aggiornamenti automatici valgono solo per l'app installata (.app).".into(),
-            );
+            self.info = Some(i18n::tr().upd_only_app.into());
         }
     }
 
@@ -331,8 +333,7 @@ impl Updater {
                         Ok(update) => {
                             self.offered = update;
                             if self.manual && self.offered.is_none() {
-                                self.info =
-                                    Some("Marzianetto è all'ultima versione disponibile.".into());
+                                self.info = Some(i18n::tr().upd_latest.into());
                             }
                         }
                         // Il controllo automatico fallito resta silenzioso e si
@@ -360,12 +361,13 @@ impl Updater {
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.download = None;
-                    self.error = Some("Download interrotto.".into());
+                    self.error = Some(i18n::tr().web_download_interrupted.into());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
 
+        let t = i18n::get(settings.language);
         let mut changed = false;
         if self.offered.is_some()
             || self.download.is_some()
@@ -374,35 +376,35 @@ impl Updater {
         {
             egui::Modal::new(egui::Id::new("app_update")).show(ctx, |ui| {
                 if let Some(info) = &self.info {
-                    ui.heading("Nessun aggiornamento disponibile");
+                    ui.heading(t.upd_none_title);
                     ui.label(info);
-                    if ui.button("Chiudi").clicked() {
+                    if ui.button(t.close).clicked() {
                         self.info = None;
                     }
                 } else if let Some(error) = &self.error {
-                    ui.heading("Aggiornamento non riuscito");
+                    ui.heading(t.upd_failed_title);
                     ui.label(error);
-                    ui.hyperlink_to("Apri GitHub Releases", RELEASES);
-                    if ui.button("Chiudi").clicked() {
+                    ui.hyperlink_to(t.upd_open_releases, RELEASES);
+                    if ui.button(t.close).clicked() {
                         self.error = None;
                     }
                 } else if self.download.is_some() {
-                    ui.heading("Aggiornamento in preparazione");
+                    ui.heading(t.upd_preparing_title);
                     ui.spinner();
-                    ui.label("Marzianetto si riavvierà quando il pacchetto sarà pronto.");
+                    ui.label(t.upd_preparing_body);
                 } else if let Some(update) = &self.offered {
-                    ui.heading(format!("Marzianetto {} disponibile", update.tag));
-                    ui.label("L'app si chiuderà e si riaprirà al termine dell'aggiornamento.");
+                    ui.heading(i18n::fill(t.upd_available, &[&update.tag]));
+                    ui.label(t.upd_restart_note);
                     ui.horizontal(|ui| {
-                        if ui.button("Aggiorna").clicked() {
+                        if ui.button(t.upd_install).clicked() {
                             if let (Some(update), Some(bundle)) =
                                 (self.offered.take(), installed_bundle())
                             {
                                 self.download = Some(worker(ctx, move || prepare(update, bundle)));
                             } else {
-                                self.error = Some("Cartella dell'app non disponibile.".into());
+                                self.error = Some(t.upd_app_folder.into());
                             }
-                        } else if ui.button("Salta questa versione").clicked() {
+                        } else if ui.button(t.upd_skip).clicked() {
                             settings.skipped_update = self.offered.take().map(|update| update.tag);
                             changed = true;
                         }

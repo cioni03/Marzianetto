@@ -1,4 +1,4 @@
-use crate::model::Source;
+use crate::{compressor::guarded, i18n, model::Source};
 use anyhow::{bail, Context, Result};
 use image::ImageReader;
 use std::{
@@ -23,13 +23,26 @@ pub enum ImportEvent {
     Finished,
 }
 
+/// Estensioni accettate in ingresso. HEIC dipende dal decoder di macOS.
+pub const EXTENSIONS: &[&str] = &[
+    "jpg",
+    "jpeg",
+    "png",
+    "webp",
+    "bmp",
+    "gif",
+    "tif",
+    "tiff",
+    #[cfg(target_os = "macos")]
+    "heic",
+    #[cfg(target_os = "macos")]
+    "heif",
+];
+
 pub fn supported(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
-        .is_some_and(|ext| {
-            ["jpg", "jpeg", "png", "webp", "bmp", "gif", "tif", "tiff"]
-                .contains(&ext.to_ascii_lowercase().as_str())
-        })
+        .is_some_and(|ext| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 /// Decodifica e miniature fuori dal thread UI, in parallelo. Non segue link simbolici.
@@ -81,9 +94,9 @@ pub fn import(
                 }
             }
         } else if tx
-            .send(ImportEvent::Error(format!(
-                "Formato non supportato: {}",
-                canonical.display()
+            .send(ImportEvent::Error(i18n::fill(
+                i18n::tr().err_unsupported_format,
+                &[&canonical.display()],
             )))
             .is_err()
         {
@@ -113,7 +126,7 @@ pub fn import(
                     let Some((path, root)) = targets.get(index) else {
                         break;
                     };
-                    let event = match load(path, root) {
+                    let event = match guarded(|| load(path, root)) {
                         Ok(image) => ImportEvent::Image(image),
                         Err(err) => ImportEvent::Error(format!("{}: {err:#}", path.display())),
                     };
@@ -143,10 +156,10 @@ fn load(path: &Path, root: &Path) -> Result<ImportedImage> {
     let metadata = fs::metadata(path)?;
     // Non appiattire animazioni/multipagina silenziosamente in modalità sostituzione.
     // Il formato originale rimane visibile e la UI spiega la conversione del primo frame.
-    let (image, format, _) = crate::metadata::decode_with_format(path, true)
-        .context("Impossibile decodificare l'immagine")?;
+    let (image, format, _) =
+        crate::metadata::decode_with_format(path, true).context(i18n::tr().err_decode)?;
     if image.width() == 0 || image.height() == 0 {
-        bail!("Immagine vuota");
+        bail!(i18n::tr().err_empty_image);
     }
     Ok(ImportedImage {
         source: Source {
@@ -154,7 +167,7 @@ fn load(path: &Path, root: &Path) -> Result<ImportedImage> {
             root: root.to_owned(),
             bytes: metadata.len(),
             modified: metadata.modified().ok(),
-            format: format!("{format:?}"),
+            format,
             dimensions: [image.width(), image.height()],
         },
         preview: image.thumbnail(480, 360).to_rgba8(),

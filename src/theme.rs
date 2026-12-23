@@ -84,9 +84,10 @@ fn install_fonts(ctx: &egui::Context) {
             .push("noto-sans-symbols".into());
     }
     if let Some(cjk_bytes) = load_system_cjk_font() {
-        fonts
-            .font_data
-            .insert("system-cjk".into(), egui::FontData::from_static(cjk_bytes).into());
+        fonts.font_data.insert(
+            "system-cjk".into(),
+            egui::FontData::from_static(cjk_bytes).into(),
+        );
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts
                 .families

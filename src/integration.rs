@@ -58,8 +58,11 @@ pub fn reveal_in_folder(path: &Path) {
     };
     #[cfg(target_os = "windows")]
     let mut command = {
+        use std::os::windows::process::CommandExt;
         let mut command = std::process::Command::new("explorer");
-        command.arg(format!("/select,{}", path.display()));
+        // Esplora file non segue le virgolette standard: vanno solo attorno al
+        // percorso, non all'intero argomento. Un percorso non può contenerne.
+        command.raw_arg(format!("/select,\"{}\"", path.display()));
         command
     };
     #[cfg(all(unix, not(target_os = "macos")))]

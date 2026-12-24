@@ -776,13 +776,15 @@ pub fn download(
 }
 
 fn download_one(agent: &ureq::Agent, image: &WebImage, dir: &Path) -> Result<PathBuf> {
-    // Prova prima l'URL "upgradato" e, su 4xx/5xx, ricade sull'altro.
-    let mut response = request(agent, &image.url, ACCEPT_IMAGE, Some(&image.page), None)?;
-    if response.status().as_u16() >= 400 {
-        if let Some(alternate) = &image.alternate {
-            response = request(agent, alternate, ACCEPT_IMAGE, Some(&image.page), None)?;
-        }
-    }
+    // Prova prima l'URL "upgradato"; su errori di rete o 4xx/5xx ricade
+    // sull'altro.
+    let fetch = |url| request(agent, url, ACCEPT_IMAGE, Some(&image.page), None);
+    let first = fetch(&image.url);
+    let failed = !matches!(&first, Ok(response) if response.status().as_u16() < 400);
+    let mut response = match &image.alternate {
+        Some(alternate) if failed => fetch(alternate)?,
+        _ => first?,
+    };
     if response.status().as_u16() >= 400 {
         bail!("HTTP {}", response.status().as_u16());
     }
@@ -1158,6 +1160,18 @@ fn resolve_start(agent: &ureq::Agent, start: &Url) -> (Url, Robots) {
     (start.clone(), robots)
 }
 
+/// Attesa a piccoli passi, interrotta appena arriva l'annullamento.
+fn sleep_unless(duration: Duration, cancel: &AtomicBool) {
+    let end = Instant::now() + duration;
+    while !cancel.load(Ordering::Relaxed) {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
+
 /// Visita il sito in ampiezza (BFS) partendo dall'URL dato: stesso host,
 /// solo risposte text/html, al massimo `max_pages` pagine, quattro fetch
 /// paralleli che rispettano robots.txt e l'eventuale Crawl-delay.
@@ -1232,20 +1246,34 @@ fn crawl(
                 if let Some(previous) = *last {
                     let elapsed = previous.elapsed();
                     if elapsed < delay {
-                        std::thread::sleep(delay - elapsed);
+                        sleep_unless(delay - elapsed, &cancel);
                     }
                 }
                 *last = Some(Instant::now());
             }
+            // Dopo un'attesa l'analisi può essere stata annullata: nessuna
+            // nuova richiesta, il ciclo si chiude al giro successivo.
+            if cancel.load(Ordering::Relaxed) {
+                shared.0.lock().unwrap().inflight -= 1;
+                shared.1.notify_all();
+                continue;
+            }
             // Un redirect può uscire dal sito, finire su una pagina vietata
             // da robots.txt o tornare su una già vista.
-            if let Ok((html, landed)) = fetch_page(&agent, &url) {
+            // `guarded`: un panic del parser non deve lasciare gli altri
+            // worker in attesa per sempre.
+            let visited = guarded(|| {
+                let (html, landed) = fetch_page(&agent, &url)?;
+                let links = page_links(&html, &landed);
+                Ok((html, landed, links))
+            });
+            if let Ok((html, landed, links)) = visited {
                 let fresh = landed == url
                     || (same_origin(&url, &landed)
                         && robots.allowed(&landed)
                         && shared.0.lock().unwrap().queued.insert(landed.to_string()));
                 if fresh {
-                    for link in page_links(&html, &landed) {
+                    for link in links {
                         let mut guard = shared.0.lock().unwrap();
                         if guard.queued.insert(link.to_string()) {
                             guard.queue.push_back(link);
@@ -2271,5 +2299,52 @@ mod tests {
         let text = format!("User-agent: *\nDisallow: /{}\n", "*a".repeat(400_000));
         let robots = Robots::parse(&text, USER_AGENT);
         assert!(robots.allowed(&url("https://sito.it/aaaa")));
+    }
+
+    #[test]
+    fn cancelling_does_not_wait_for_the_crawl_delay() {
+        let page = br#"<a href="/due">2</a><a href="/tre">3</a>"#.to_vec();
+        let server = spawn_server(vec![
+            ("/", 200, "text/html", page.clone()),
+            ("/due", 200, "text/html", page.clone()),
+            ("/tre", 200, "text/html", page),
+        ]);
+        let robots = Arc::new(Robots::parse("User-agent: *\nCrawl-delay: 60", USER_AGENT));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&cancel);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            stop.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let pages = crawl(&agent(), &server.base, 10, &robots, &cancel);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(pages.len(), 1);
+        shutdown(&server);
+    }
+
+    #[test]
+    fn unreachable_original_falls_back_to_the_other_variant() {
+        let body = png_bytes(8, 8);
+        let server = spawn_server(vec![("/mini.png", 200, "image/png", body.clone())]);
+        // Porta appena liberata: la connessione viene rifiutata.
+        let closed = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let image = WebImage {
+            url: url(&format!("http://{closed}/foto.png")),
+            alternate: Some(server.base.join("/mini.png").unwrap()),
+            page: server.base.clone(),
+            bytes: body.len() as u64,
+            dimensions: [8, 8],
+            format: "Png".into(),
+            preview: None,
+            folder: None,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let saved = download_one(&agent(), &image, dir.path()).unwrap();
+        assert_eq!(fs::read(saved).unwrap(), body);
+        shutdown(&server);
     }
 }

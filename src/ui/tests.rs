@@ -749,3 +749,67 @@ fn hidden_rows_are_never_processed_selected_or_removed() {
     // Nessuna riga visibile: niente da elaborare.
     assert!(app.target_indices().is_empty());
 }
+
+#[test]
+fn shortcuts_do_not_reach_the_list_behind_a_dialog() {
+    let ctx = egui::Context::default();
+    let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+    let mut frame = eframe::Frame::_new_kittest();
+    let open: [fn(&mut CompressorApp); 5] = [
+        |app| app.confirm_replace = true,
+        |app| app.show_preferences = true,
+        |app| app.show_messages = true,
+        |app| app.web.open = true,
+        |app| app.pending_folders.push_back(vec![PathBuf::from("/tmp")]),
+    ];
+    for open in open {
+        let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings = Settings::default();
+        app.rows.push(Row {
+            source: Source {
+                path: PathBuf::from("/tmp/assente.png"),
+                root: PathBuf::from("/tmp"),
+                bytes: 100,
+                modified: None,
+                format: "Png".into(),
+                dimensions: [100, 100],
+            },
+            texture: ctx.load_texture(
+                "dialog",
+                egui::ColorImage::new([1, 1], Color32::BLACK),
+                Default::default(),
+            ),
+            status: Status::Ready,
+            replaced: false,
+            selected: true,
+        });
+        open(&mut app);
+        for (key, modifiers) in [
+            (egui::Key::Backspace, egui::Modifiers::NONE),
+            (egui::Key::A, egui::Modifiers::COMMAND),
+            (egui::Key::Enter, egui::Modifiers::COMMAND),
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1280.0, 860.0),
+                    )),
+                    modifiers,
+                    events: vec![egui::Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            assert_eq!(app.rows.len(), 1, "{key:?}");
+            assert!(app.rows[0].selected, "{key:?}");
+            assert!(app.work_rx.is_none(), "{key:?}");
+        }
+    }
+}

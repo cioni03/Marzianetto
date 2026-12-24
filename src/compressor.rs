@@ -135,10 +135,8 @@ const CONVERTED_FOLDER_SUFFIX: &str = "_converted";
 /// La cartella «<nome>_converted» dentro la radice delle immagini: se esiste
 /// già, la prima libera viene numerata («_converted_1», «_converted_2»…).
 fn converted_folder(root: &Path) -> Result<PathBuf> {
-    let base = root
-        .file_name()
-        .context(i18n::tr().err_invalid_destination)?;
-    let mut name = base.to_os_string();
+    // La radice di un volume (D:\ su Windows) non ha nome: resta il suffisso.
+    let mut name = root.file_name().unwrap_or_default().to_os_string();
     name.push(CONVERTED_FOLDER_SUFFIX);
     for index in 0..10_000 {
         let candidate = if index == 0 {
@@ -262,7 +260,16 @@ fn compress_in(
     check_source(source)?;
     if !settings.has_operation() {
         let target = output_path(source, settings, folders)?;
-        return copy_original(source, settings, &target, Vec::new());
+        let original = fs::read(&source.path)?;
+        let (bytes, warnings) = match settings
+            .strip_metadata
+            .then(|| crate::strip::strip(&original))
+        {
+            Some(None) => (original, vec![t.warn_metadata_kept.to_owned()]),
+            Some(Some(clean)) => (clean, Vec::new()),
+            None => (original, Vec::new()),
+        };
+        return save_bytes(&bytes, source, settings, &target, warnings);
     }
     let replace = settings.destination == Destination::Replace;
     if replace && matches!(source.format.as_str(), "Gif" | "Tiff") {
@@ -274,11 +281,15 @@ fn compress_in(
     }
     let (image, mut metadata) = metadata::decode(&source.path, settings.strip_metadata)?;
     let format = settings.output_format(&source.format)?;
+    // JPEG e TIFF salvano il grigio con trasparenza come RGB: il profilo per
+    // la scala di grigi non descriverebbe più i pixel.
+    let gray_alpha = image.color().has_alpha() && !image.color().has_color();
     let keep_icc = !settings.strip_metadata
-        && matches!(
-            format,
-            OutputFormat::Jpeg | OutputFormat::Png | OutputFormat::Tiff
-        );
+        && match format {
+            OutputFormat::Png => true,
+            OutputFormat::Jpeg | OutputFormat::Tiff => !gray_alpha,
+            _ => false,
+        };
     let image = metadata::settle_color(image, &mut metadata, keep_icc);
     let image = resize(image, settings);
     let target = output_path(source, settings, folders)?;
@@ -299,9 +310,17 @@ fn compress_in(
         // più pesante non serve a nessuno, meglio l'originale. Se però i
         // metadati non si possono togliere, la privacy ha la precedenza.
         let only_compress = !settings.convert_format && !settings.resize && !heic;
-        if only_compress && (!settings.strip_metadata || can_strip(source)) {
-            drop(temp);
-            return copy_original(source, settings, &target, Vec::new());
+        if only_compress {
+            let original = fs::read(&source.path)?;
+            let bytes = if settings.strip_metadata {
+                crate::strip::strip(&original)
+            } else {
+                Some(original)
+            };
+            if let Some(bytes) = bytes {
+                drop(temp);
+                return save_bytes(&bytes, source, settings, &target, Vec::new());
+            }
         }
     }
     let (path, warning) = save(temp, &target, source, settings)?;
@@ -318,10 +337,6 @@ fn compress_in(
 
 fn join_warnings(warnings: Vec<String>) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join("\n"))
-}
-
-fn can_strip(source: &Source) -> bool {
-    !matches!(source.format.as_str(), "Tiff" | crate::heic::FORMAT)
 }
 
 /// Sposta il file temporaneo a destinazione. L'eventuale avviso segnala che
@@ -355,28 +370,34 @@ fn save(
     Ok((path, warning))
 }
 
-/// Salva i byte dell'originale senza ricodificarli, togliendo i metadati
-/// quando richiesto. Avvisa se il formato non lo consente.
-fn copy_original(
+/// Salva una copia dell'originale, eventualmente ripulita, senza ricodificarla.
+fn save_bytes(
+    bytes: &[u8],
     source: &Source,
     settings: &Settings,
     target: &Path,
     mut warnings: Vec<String>,
 ) -> Result<CompressionResult> {
     let t = i18n::tr();
-    let original = fs::read(&source.path)?;
-    let clean = settings
-        .strip_metadata
-        .then(|| crate::strip::strip(&original))
-        .flatten();
-    if settings.strip_metadata && clean.is_none() {
-        warnings.push(t.warn_metadata_kept.into());
+    // Da sostituire con sé stesso: riscriverlo cambierebbe solo data e
+    // attributi del file.
+    if settings.has_operation()
+        && settings.destination == Destination::Replace
+        && target == source.path
+        && fs::read(&source.path)? == bytes
+    {
+        return Ok(CompressionResult {
+            path: source.path.clone(),
+            input_bytes: source.bytes,
+            output_bytes: source.bytes,
+            warning: join_warnings(warnings),
+            original_retained: false,
+        });
     }
-    let bytes = clean.unwrap_or(original);
     let parent = target.parent().context(t.err_invalid_destination)?;
     fs::create_dir_all(parent)?;
     let mut temp = output_temp(parent)?;
-    temp.write_all(&bytes)?;
+    temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
     let (path, warning) = save(temp, target, source, settings)?;
     let original_retained = warning.is_some();
@@ -412,7 +433,7 @@ fn keep_original(
                 };
                 let target = output_path(source, &same_format, folders)?;
                 let warnings = vec![t.warn_larger_cleaned.to_owned()];
-                return copy_original(source, &same_format, &target, warnings);
+                return save_bytes(&clean, source, &same_format, &target, warnings);
             }
             Some(_) => {}
             None => warnings.push(t.warn_metadata_kept.into()),
@@ -465,11 +486,59 @@ fn resize(image: DynamicImage, settings: &Settings) -> DynamicImage {
     let scale = |value: u32| {
         ((value as u64 * settings.long_edge as u64 + edge as u64 / 2) / edge as u64).max(1) as u32
     };
-    image.resize_exact(
-        scale(width),
-        scale(height),
-        image::imageops::FilterType::Lanczos3,
-    )
+    let (width, height) = (scale(width), scale(height));
+    if !has_transparency(&image) {
+        return image.resize_exact(width, height, RESIZE_FILTER);
+    }
+    use DynamicImage as D;
+    match image.color() {
+        image::ColorType::La8 => {
+            D::ImageLumaA16(resize_alpha(image.to_luma_alpha16(), width, height))
+                .to_luma_alpha8()
+                .into()
+        }
+        image::ColorType::La16 => resize_alpha(image.to_luma_alpha16(), width, height).into(),
+        image::ColorType::Rgba8 => D::ImageRgba16(resize_alpha(image.to_rgba16(), width, height))
+            .to_rgba8()
+            .into(),
+        _ => resize_alpha(image.to_rgba16(), width, height).into(),
+    }
+}
+
+const RESIZE_FILTER: image::imageops::FilterType = image::imageops::FilterType::Lanczos3;
+
+/// Ridimensiona pesando ogni colore per la sua opacità: altrimenti il colore
+/// nascosto dei pixel trasparenti sporcherebbe i bordi con un alone.
+fn resize_alpha<P>(
+    mut image: image::ImageBuffer<P, Vec<u16>>,
+    width: u32,
+    height: u32,
+) -> image::ImageBuffer<P, Vec<u16>>
+where
+    P: image::Pixel<Subpixel = u16> + 'static,
+{
+    const MAX: u64 = u16::MAX as u64;
+    // L'alpha è sempre l'ultimo canale.
+    fn each<P: image::Pixel<Subpixel = u16>>(
+        image: &mut image::ImageBuffer<P, Vec<u16>>,
+        change: impl Fn(u64, u64) -> u64,
+    ) {
+        for pixel in image.pixels_mut() {
+            if let Some((alpha, colors)) = pixel.channels_mut().split_last_mut() {
+                for color in colors {
+                    *color = change(u64::from(*color), u64::from(*alpha)) as u16;
+                }
+            }
+        }
+    }
+    each(&mut image, |color, alpha| (color * alpha + MAX / 2) / MAX);
+    let mut output = image::imageops::resize(&image, width, height, RESIZE_FILTER);
+    each(&mut output, |color, alpha| {
+        (color * MAX + alpha / 2)
+            .checked_div(alpha)
+            .map_or(0, |color| color.min(MAX))
+    });
+    output
 }
 
 /// Persistenza senza sovrascrittura, con retry anche in caso di collisioni concorrenti.
@@ -651,18 +720,10 @@ fn encode_jpeg(
             Cow::Owned(image.to_luma8().into_raw()),
         )
     };
-    let mut encoder = mozjpeg::Compress::new(space);
-    encoder.set_size(width, height);
-    encoder.set_quality(f32::from(quality));
-    if space == mozjpeg::ColorSpace::JCS_RGB {
-        // Colore a metà risoluzione, tranne alle qualità alte.
-        let sampling = if quality >= 90 { (1, 1) } else { (2, 2) };
-        encoder.set_chroma_sampling_pixel_sizes(sampling, sampling);
-    }
-    let mut started = encoder.start_compress(writer)?;
+    let mut markers = Vec::new();
     if let Some(exif) = &metadata.exif {
         if exif.len() + EXIF.len() <= MAX_SEGMENT {
-            started.write_marker(mozjpeg::Marker::APP(1), &[EXIF, exif].concat());
+            markers.push((1, [EXIF, exif].concat()));
         } else {
             metadata::unsupported_exif(metadata);
         }
@@ -674,14 +735,84 @@ fn encode_jpeg(
         let chunks = icc.chunks(MAX_SEGMENT - HEADER.len() - 2);
         if let Ok(total) = u8::try_from(chunks.len()) {
             for (number, chunk) in (1..=total).zip(chunks) {
-                let segment = [HEADER, &[number, total], chunk].concat();
-                started.write_marker(mozjpeg::Marker::APP(2), &segment);
+                markers.push((2, [HEADER, &[number, total], chunk].concat()));
             }
         }
     }
-    started.write_scanlines(&pixels)?;
-    started.finish()?;
+    let compress = |trellis: bool| -> Result<Vec<u8>> {
+        let mut encoder = mozjpeg::Compress::new(space);
+        if !trellis {
+            encoder.set_fastest_defaults();
+            encoder.set_progressive_mode();
+            encoder.set_optimize_coding(true);
+        }
+        encoder.set_size(width, height);
+        encoder.set_quality(f32::from(quality));
+        if space == mozjpeg::ColorSpace::JCS_RGB {
+            // Colore a metà risoluzione, tranne alle qualità alte.
+            let sampling = if quality >= 90 { (1, 1) } else { (2, 2) };
+            encoder.set_chroma_sampling_pixel_sizes(sampling, sampling);
+        }
+        let mut started = encoder.start_compress(Vec::new())?;
+        for (app, data) in &markers {
+            started.write_marker(mozjpeg::Marker::APP(*app), data);
+        }
+        started.write_scanlines(&pixels)?;
+        Ok(started.finish()?)
+    };
+    let mut output = compress(true)?;
+    // La quantizzazione «trellis» dimezza il peso delle foto, ma cancella i
+    // dettagli finissimi (retini, scansioni in bianco e nero). Se una zona si
+    // allontana molto dall'originale si prova la codifica normale, tenendola
+    // solo quando è davvero molto più fedele.
+    const SUSPICIOUS: f32 = 8.0;
+    let error = worst_tile_error(&pixels, width, &output);
+    if error > SUSPICIOUS {
+        let plain = compress(false)?;
+        if worst_tile_error(&pixels, width, &plain) < error / 2.0 {
+            output = plain;
+        }
+    }
+    writer.write_all(&output)?;
     Ok(())
+}
+
+/// Differenza media per campione nel riquadro 64×64 riuscito peggio.
+fn worst_tile_error(pixels: &[u8], width: usize, jpeg: &[u8]) -> f32 {
+    const TILE: usize = 64;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(jpeg), ImageFormat::Jpeg);
+    // Sono dati appena prodotti da noi: nessun limite di dimensione.
+    reader.no_limits();
+    let Ok(decoded) = reader.decode() else {
+        return 0.0;
+    };
+    let row = width * usize::from(decoded.color().channel_count());
+    let decoded = decoded.as_bytes();
+    if decoded.len() != pixels.len() || row == 0 {
+        return 0.0;
+    }
+    let tile = TILE * (row / width);
+    let mut worst = 0.0f32;
+    for (original, saved) in pixels.chunks(row * TILE).zip(decoded.chunks(row * TILE)) {
+        let mut totals = vec![(0u32, 0u32); row.div_ceil(tile)];
+        for (original, saved) in original.chunks(row).zip(saved.chunks(row)) {
+            for ((sum, count), (a, b)) in totals
+                .iter_mut()
+                .zip(original.chunks(tile).zip(saved.chunks(tile)))
+            {
+                *sum += a
+                    .iter()
+                    .zip(b)
+                    .map(|(a, b)| u32::from(a.abs_diff(*b)))
+                    .sum::<u32>();
+                *count += a.len() as u32;
+            }
+        }
+        for (sum, count) in totals {
+            worst = worst.max(sum as f32 / count as f32);
+        }
+    }
+    worst
 }
 
 fn encode_png(
@@ -1817,5 +1948,197 @@ mod tests {
         };
         assert!(compress(&source, &replace).is_err());
         assert!(source.path.exists());
+    }
+
+    /// Salva i byte in un file e ne costruisce la sorgente.
+    fn source_from(dir: &Path, name: &str, format: &str, bytes: &[u8]) -> Source {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        Source {
+            path,
+            root: dir.to_owned(),
+            bytes: meta.len(),
+            modified: meta.modified().ok(),
+            format: format.into(),
+            dimensions: [0, 0],
+        }
+    }
+
+    #[test]
+    fn resizing_does_not_bleed_the_color_of_invisible_pixels() {
+        // Rosso pieno accanto a pixel trasparenti con un verde nascosto.
+        let image = image::RgbaImage::from_fn(64, 64, |x, _| {
+            if x < 31 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 255, 0, 0])
+            }
+        });
+        let settings = Settings {
+            resize: true,
+            long_edge: 20,
+            ..Default::default()
+        };
+        for image in [
+            DynamicImage::ImageRgba8(image.clone()),
+            DynamicImage::ImageRgba16(DynamicImage::ImageRgba8(image).to_rgba16()),
+        ] {
+            let output = resize(image, &settings).to_rgba8();
+            for pixel in output.pixels().filter(|pixel| pixel[3] > 8) {
+                assert!(pixel[0] > 240 && pixel[1] < 15, "{pixel:?}");
+            }
+            assert!(output.pixels().any(|pixel| pixel[3] == 255));
+            assert!(output.pixels().any(|pixel| pixel[3] == 0));
+        }
+    }
+
+    #[test]
+    fn metadata_never_survive_when_the_original_cannot_be_cleaned() {
+        // JPEG senza marcatore di fine: si decodifica, ma non si può ripulire
+        // senza ricodificarlo. Deve vincere la versione ricodificata.
+        let dir = tempfile::tempdir().unwrap();
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 5);
+        encoder
+            .set_exif_metadata(b"II*\0\x08\0\0\0\0\0SECRET".to_vec())
+            .unwrap();
+        let noise: Vec<u8> = (0..64u32 * 64 * 3)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+            .collect();
+        encoder
+            .encode(&noise, 64, 64, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        bytes.truncate(bytes.len() - 2);
+        let source = source_from(dir.path(), "a.jpg", "Jpeg", &bytes);
+        let settings = Settings {
+            quality: 100,
+            destination: Destination::SameFolder,
+            ..Default::default()
+        };
+        let result = compress(&source, &settings).unwrap();
+        let output = fs::read(result.path).unwrap();
+        assert!(!output.windows(6).any(|window| window == b"SECRET"));
+        assert!(result.warning.is_none(), "{:?}", result.warning);
+    }
+
+    #[test]
+    fn color_profile_always_matches_the_saved_pixels() {
+        use moxcms::{ColorProfile, DataColorSpace};
+        let dir = tempfile::tempdir().unwrap();
+        let p3 = ColorProfile::new_display_p3().encode().unwrap();
+        let gray = ColorProfile::new_gray_with_gamma(1.8).encode().unwrap();
+        let gray_rgb = DynamicImage::ImageRgb8(image::RgbImage::from_fn(32, 32, |x, y| {
+            image::Rgb([(x * 4 + y) as u8; 3])
+        }));
+        let gray_alpha =
+            DynamicImage::ImageLumaA8(image::GrayAlphaImage::from_fn(32, 32, |x, y| {
+                image::LumaA([(x * 4 + y) as u8, 100 + x as u8])
+            }));
+        for (name, image, icc) in [("rgb.png", gray_rgb, p3), ("la.png", gray_alpha, gray)] {
+            let mut bytes = Vec::new();
+            let mut encoder = PngEncoder::new(&mut bytes);
+            encoder.set_icc_profile(icc).unwrap();
+            encoder
+                .write_image(image.as_bytes(), 32, 32, image.color().into())
+                .unwrap();
+            let source = source_from(dir.path(), name, "Png", &bytes);
+            for format in [OutputFormat::Png, OutputFormat::Jpeg, OutputFormat::Tiff] {
+                let settings = Settings {
+                    convert_format: true,
+                    format,
+                    strip_metadata: false,
+                    destination: Destination::SameFolder,
+                    ..Default::default()
+                };
+                let result = compress(&source, &settings).unwrap();
+                let (image, metadata) = metadata::decode(&result.path, false).unwrap();
+                if let Some(icc) = metadata.icc {
+                    let space = ColorProfile::new_from_slice(&icc).unwrap().color_space;
+                    let expected = if image.color().has_color() {
+                        DataColorSpace::Rgb
+                    } else {
+                        DataColorSpace::Gray
+                    };
+                    assert_eq!(space, expected, "{name} {format:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn volume_root_still_gets_a_destination_folder() {
+        // Schede di memoria su Windows (D:\): la radice non ha un nome.
+        let folder = converted_folder(Path::new("/")).unwrap();
+        assert!(folder.starts_with("/"));
+        assert_eq!(folder.file_name().unwrap(), CONVERTED_FOLDER_SUFFIX);
+    }
+
+    #[test]
+    fn replacing_a_file_with_itself_leaves_it_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = fixture(dir.path());
+        let settings = Settings {
+            quality: 100,
+            destination: Destination::Replace,
+            ..Default::default()
+        };
+        // Il primo passaggio ottimizza, il secondo non ha più nulla da fare.
+        let first = compress(&source, &settings).unwrap();
+        let optimized = source_from(
+            dir.path(),
+            "ottimizzata.png",
+            "Png",
+            &fs::read(first.path).unwrap(),
+        );
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&optimized.path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let optimized = Source {
+            modified: Some(old),
+            ..optimized
+        };
+        let result = compress(&optimized, &settings).unwrap();
+        assert_eq!(result.path, optimized.path);
+        assert_eq!(fs::metadata(&result.path).unwrap().modified().unwrap(), old);
+    }
+
+    #[test]
+    fn jpeg_keeps_halftones_and_stays_small_on_photos() {
+        let dir = tempfile::tempdir().unwrap();
+        // Metà retino a un pixel, metà sfumatura.
+        let image = image::GrayImage::from_fn(256, 128, |x, y| {
+            image::Luma([if x >= 128 {
+                x as u8
+            } else if (x * 7 + y * 5) % 11 < 1 + y / 14 {
+                255
+            } else {
+                0
+            }])
+        });
+        let path = dir.path().join("retino.png");
+        image.save(&path).unwrap();
+        let source = source_from(dir.path(), "retino.png", "Png", &fs::read(&path).unwrap());
+        let settings = Settings {
+            convert_format: true,
+            format: OutputFormat::Jpeg,
+            quality: 40,
+            destination: Destination::SameFolder,
+            ..Default::default()
+        };
+        let result = compress(&source, &settings).unwrap();
+        let output = fs::read(result.path).unwrap();
+        let error = worst_tile_error(image.as_raw(), 256, &output);
+        assert!(error < 20.0, "errore {error}");
+        // Le immagini normali non fanno scattare il ripiego.
+        let photo = image::GrayImage::from_fn(256, 128, |x, y| image::Luma([(x / 2 + y) as u8]));
+        photo.save(&path).unwrap();
+        let source = source_from(dir.path(), "retino.png", "Png", &fs::read(&path).unwrap());
+        let smooth = compress(&source, &settings).unwrap();
+        assert!(smooth.output_bytes < 1500, "{}", smooth.output_bytes);
     }
 }

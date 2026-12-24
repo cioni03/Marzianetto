@@ -20,6 +20,8 @@ mod web;
 mod web_ui;
 
 fn main() -> eframe::Result {
+    // Fino alla lettura delle preferenze, gli errori usano la lingua di sistema.
+    i18n::set_current(settings::Language::system_default());
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1
         && (args[0] == "--install-context-menu" || args[0] == "--remove-context-menu")

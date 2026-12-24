@@ -183,7 +183,9 @@ pub fn quantize(image: &RgbaImage, quality: u8) -> Option<Indexed> {
     for entry in &mut palette {
         *entry = entry.map(f32::round);
     }
-    let pixels = f64::from(image.width()) * f64::from(image.height());
+    // I pixel invisibili non hanno errore: contarli nasconderebbe quello di un
+    // piccolo soggetto su un grande sfondo trasparente.
+    let pixels = buckets.iter().map(|bucket| bucket.count).sum::<u64>() as f64;
     if mean_error(&palette, &buckets, pixels) > tolerance(quality) {
         return None;
     }
@@ -287,5 +289,17 @@ mod tests {
         for (pixel, &index) in image.pixels().zip(&first.indices) {
             assert_eq!(first.palette[usize::from(index)][3], pixel[3]);
         }
+    }
+
+    #[test]
+    fn a_large_transparent_background_does_not_lower_the_quality() {
+        // Troppi colori per la tavolozza a qualità 95, con o senza sfondo.
+        let detail = RgbaImage::from_fn(64, 64, |x, y| {
+            image::Rgba([(x * 4) as u8, (y * 4) as u8, ((x ^ y) * 4) as u8, 255])
+        });
+        assert!(quantize(&detail, 95).is_none());
+        let mut framed = RgbaImage::new(640, 640);
+        image::imageops::replace(&mut framed, &detail, 200, 200);
+        assert!(quantize(&framed, 95).is_none());
     }
 }

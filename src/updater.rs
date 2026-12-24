@@ -324,6 +324,14 @@ impl Updater {
         self.check.is_some()
     }
 
+    /// Una finestra dell'aggiornamento è (o sta per essere) in primo piano.
+    pub fn prompting(&self) -> bool {
+        self.offered.is_some()
+            || self.download.is_some()
+            || self.error.is_some()
+            || self.info.is_some()
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, settings: &mut Settings) -> bool {
         if let Some(result) = self.check.as_ref().map(Receiver::try_recv) {
             match result {
@@ -369,11 +377,7 @@ impl Updater {
 
         let t = i18n::get(settings.language);
         let mut changed = false;
-        if self.offered.is_some()
-            || self.download.is_some()
-            || self.error.is_some()
-            || self.info.is_some()
-        {
+        if self.prompting() {
             egui::Modal::new(egui::Id::new("app_update")).show(ctx, |ui| {
                 if let Some(info) = &self.info {
                     ui.heading(t.upd_none_title);

@@ -100,6 +100,7 @@ impl CompressorApp {
                     let targets = self.target_indices();
                     let can_run = !blocked && !targets.is_empty() && !replaced && valid;
                     let run_shortcut = can_run
+                        && !self.dialog_open()
                         && !ctx.wants_keyboard_input()
                         && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
                     let action_label = self.settings.action_label(self.settings.language);

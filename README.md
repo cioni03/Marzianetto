@@ -45,7 +45,7 @@
 
 The app supports JPEG, PNG, WebP, BMP, GIF, and TIFF as input, plus HEIC on macOS (read-only: saved as JPEG unless another format is chosen). Animated GIFs and multi-page TIFFs use their first frame or page.
 
-JPEG uses the mozjpeg encoder. PNG is lossless at quality 100; below that, colors are reduced to a palette of up to 256 when the difference is minimal, otherwise the image stays lossless. WebP is limited to 16383 pixels per side.
+JPEG uses the mozjpeg encoder. If its strongest compression would visibly damage very fine detail (halftones, black-and-white scans), a more faithful encoding is used for that image. PNG is lossless at quality 100; below that, colors are reduced to a palette of up to 256 when the difference is minimal, otherwise the image stays lossless. WebP is limited to 16383 pixels per side.
 
 With **Comprimi** off, the quality slider is ignored: PNG is uncompressed, WebP is lossless, and JPEG/AVIF use quality 100. Encoding required by the chosen format still applies, so JPEG/AVIF are not guaranteed lossless and GIF is limited to a palette. Resizing remains independent. With all three operations off, the run button is hidden.
 

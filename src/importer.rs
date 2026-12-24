@@ -39,6 +39,28 @@ pub const EXTENSIONS: &[&str] = &[
     "heif",
 ];
 
+/// Su Windows `canonicalize` restituisce «\\?\C:\…», una forma che Esplora file
+/// non apre e che nella tabella è illeggibile: qui torna quella consueta.
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    path.to_str()
+        .and_then(plain_windows_path)
+        .map_or(path.clone(), PathBuf::from)
+}
+
+fn plain_windows_path(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    // Solo i percorsi con lettera di unità: i volumi senza lettera esistono
+    // unicamente nella forma estesa.
+    let mut start = rest.chars();
+    (start.next()?.is_ascii_alphabetic() && start.next() == Some(':')).then(|| rest.to_owned())
+}
+
 pub fn supported(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
@@ -56,7 +78,7 @@ pub fn import(
     let mut targets: Vec<(PathBuf, PathBuf)> = Vec::new();
     for path in paths {
         let canonical = match path.canonicalize() {
-            Ok(path) => path,
+            Ok(path) => without_verbatim_prefix(path),
             Err(err) => {
                 if tx
                     .send(ImportEvent::Error(format!("{}: {err}", path.display())))
@@ -214,6 +236,18 @@ mod tests {
             .collect();
         assert_eq!(images.len(), 2);
         assert!(images.iter().all(|image| image.source.root == root));
+    }
+
+    #[test]
+    fn windows_paths_lose_the_verbatim_prefix() {
+        for (path, expected) in [
+            (r"\\?\C:\Foto\a.png", Some(r"C:\Foto\a.png")),
+            (r"\\?\UNC\server\foto\a.png", Some(r"\\server\foto\a.png")),
+            (r"\\?\Volume{1234}\a.png", None),
+            (r"C:\a.png", None),
+        ] {
+            assert_eq!(plain_windows_path(path).as_deref(), expected);
+        }
     }
 
     #[test]

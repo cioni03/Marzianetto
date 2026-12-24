@@ -205,6 +205,21 @@ impl CompressorApp {
             || self.web.active()
     }
 
+    /// Una finestra copre la lista: le scorciatoie da tastiera non devono
+    /// agire su ciò che sta dietro (es. rimuovere righe durante una conferma).
+    fn dialog_open(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.updater.prompting() {
+            return true;
+        }
+        self.confirm_replace
+            || self.confirm_close
+            || self.show_messages
+            || self.show_preferences
+            || self.web.open
+            || !self.pending_folders.is_empty()
+    }
+
     fn remove_selected(&mut self) {
         let removed: HashSet<usize> = self.selected_indices().into_iter().collect();
         let mut index = 0;

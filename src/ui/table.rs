@@ -18,7 +18,7 @@ impl CompressorApp {
 
         let visible = self.visible_indices();
 
-        if editable && !self.rows.is_empty() {
+        if editable && !self.dialog_open() {
             let select_all_shortcut = !ui.ctx().wants_keyboard_input()
                 && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
             if select_all_shortcut {

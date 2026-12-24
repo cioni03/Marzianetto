@@ -119,7 +119,11 @@ fn png(bytes: &[u8]) -> Option<Vec<u8>> {
         let chunk = bytes.get(position..end)?;
         let kind: &[u8; 4] = chunk[4..8].try_into().ok()?;
         if kind == b"eXIf" {
-            if let Some(exif) = orientation_only(&chunk[8..chunk.len() - 4]) {
+            let (body, crc) = chunk.split_at(chunk.len() - 4);
+            // Con un codice di controllo errato i decoder ignorano il blocco:
+            // riscriverlo valido farebbe ruotare un'immagine che era dritta.
+            let valid = crc32(&body[4..]).to_be_bytes() == crc;
+            if let Some(exif) = orientation_only(&body[8..]).filter(|_| valid) {
                 let start = output.len() + 4;
                 output.extend_from_slice(&(exif.len() as u32).to_be_bytes());
                 output.extend_from_slice(b"eXIf");
@@ -362,5 +366,28 @@ mod tests {
         ] {
             assert!(strip(bytes).is_none());
         }
+    }
+
+    #[test]
+    fn png_orientation_with_a_wrong_checksum_stays_ignored() {
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::png::PngEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(private_exif()).unwrap();
+        encoder
+            .write_image(&[90; 12 * 8 * 3], 12, 8, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let at = bytes.windows(4).position(|w| w == b"eXIf").unwrap();
+        bytes[at + 4 + private_exif().len()] ^= 0xff;
+        let orientation = |bytes: &[u8]| {
+            ImageReader::with_format(Cursor::new(bytes.to_vec()), ImageFormat::Png)
+                .into_decoder()
+                .unwrap()
+                .orientation()
+                .unwrap()
+        };
+        assert_eq!(orientation(&bytes), Orientation::NoTransforms);
+        let clean = strip(&bytes).unwrap();
+        assert_eq!(orientation(&clean), Orientation::NoTransforms);
+        assert!(!contains(&clean, b"SECRET"));
     }
 }

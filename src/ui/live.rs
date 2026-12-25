@@ -15,9 +15,9 @@ impl CompressorApp {
             self.mascot.show_frameless(ui, 224.0);
             ui.add_space(4.0);
             let (phase_text, phase_color) = if self.work_rx.is_none() {
-                (t.live_completed, theme::ACCENT)
+                (t.live_completed, theme::SUCCESS)
             } else if self.mascot.is_shrinking() {
-                (t.live_photo_shrunk, theme::ACCENT)
+                (t.live_photo_shrunk, theme::SUCCESS)
             } else {
                 (t.live_compressing, theme::BLUE)
             };
@@ -137,7 +137,7 @@ impl CompressorApp {
                 let saved = self.live.input as i128 - self.live.output as i128;
                 let saved_pct = savings_percent(self.live.input, self.live.output);
                 let save_color = if self.live.output <= self.live.input {
-                    theme::ACCENT
+                    theme::SUCCESS
                 } else {
                     theme::WARNING
                 };
@@ -208,7 +208,7 @@ impl CompressorApp {
                 );
                 let pct_one = savings_percent(*in_bytes, *out_bytes);
                 let col = if out_bytes <= in_bytes {
-                    theme::ACCENT
+                    theme::SUCCESS
                 } else {
                     theme::WARNING
                 };

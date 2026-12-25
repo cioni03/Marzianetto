@@ -30,6 +30,15 @@ impl CompressionResult {
     }
 }
 
+/// Nome del formato da mostrare: «JPEG», non «Jpeg».
+pub fn format_label(format: &str) -> String {
+    if format == "WebP" {
+        format.to_owned()
+    } else {
+        format.to_uppercase()
+    }
+}
+
 pub fn savings_percent(input: u64, output: u64) -> f64 {
     if input == 0 {
         0.0

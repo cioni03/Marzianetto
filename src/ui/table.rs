@@ -55,30 +55,30 @@ impl CompressorApp {
             .collect();
         let active_sort = self.sort_column;
         let sort_asc = self.sort_ascending;
+        // Alla larghezza minima della finestra le misure comode spingevano il
+        // pulsante della cartella sotto le impostazioni.
+        let compact = ui.available_width() < 720.0;
+        let width = |wide: f32, narrow: f32| if compact { narrow } else { wide };
         TableBuilder::new(ui)
             .striped(true)
             // Colonne fisse: la colonna del nome assorbe lo spazio in più e
             // la tabella riempie la finestra senza mai uscirne. Contenuto
             // centrato in verticale dentro righe compatte.
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-            .column(Column::exact(34.0))
-            .column(Column::exact(68.0))
-            .column(Column::remainder().at_least(130.0))
-            .column(Column::initial(68.0))
-            .column(Column::initial(85.0))
-            .column(Column::initial(85.0))
-            .column(Column::initial(112.0))
-            .column(Column::exact(76.0))
+            .column(Column::exact(width(34.0, 24.0)))
+            .column(Column::exact(width(68.0, 60.0)))
+            .column(Column::remainder().at_least(width(130.0, 90.0)))
+            .column(Column::exact(width(68.0, 54.0)))
+            .column(Column::exact(width(85.0, 74.0)))
+            .column(Column::exact(width(85.0, 74.0)))
+            .column(Column::exact(width(112.0, 88.0)))
+            .column(Column::exact(width(76.0, 62.0)))
             .header(36.0, |mut header| {
                 header.col(|ui| {
                     let all_selected =
                         !visible.is_empty() && visible.iter().all(|&i| self.rows[i].selected);
                     let mut checked = all_selected;
-                    if ui
-                        .add_enabled(
-                            editable && !visible.is_empty(),
-                            egui::Checkbox::without_text(&mut checked),
-                        )
+                    if theme::checkbox(ui, editable, &mut checked, "")
                         .on_hover_text(if all_selected {
                             t.deselect_all_cb
                         } else {
@@ -136,10 +136,7 @@ impl CompressorApp {
                     table_row.set_selected(row.selected);
                     table_row.col(|ui| {
                         let mut checked = row.selected;
-                        if ui
-                            .add_enabled(editable, egui::Checkbox::without_text(&mut checked))
-                            .changed()
-                        {
+                        if theme::checkbox(ui, editable, &mut checked, "").changed() {
                             toggle_indices.push((index, checked, shift_held));
                         }
                     });
@@ -172,10 +169,10 @@ impl CompressorApp {
                                     "{} × {} px • {}",
                                     row.source.dimensions[0],
                                     row.source.dimensions[1],
-                                    row.source.format
+                                    format_label(&row.source.format)
                                 ));
                                 if row.replaced {
-                                    ui.colored_label(Color32::YELLOW, t.replaced_preview_note);
+                                    ui.colored_label(theme::WARNING, t.replaced_preview_note);
                                 }
                             });
                             // Dimensioni in pixel sempre visibili sotto la miniatura.
@@ -223,7 +220,11 @@ impl CompressorApp {
                         });
                     });
                     table_row.col(|ui| {
-                        ui.label(RichText::new(&row.source.format).small().color(theme::BLUE));
+                        ui.label(
+                            RichText::new(format_label(&row.source.format))
+                                .small()
+                                .color(theme::BLUE),
+                        );
                     });
                     table_row.col(|ui| {
                         ui.label(format_bytes(row.source.bytes))
@@ -256,7 +257,7 @@ impl CompressorApp {
                         Status::Done(result) => {
                             ui.vertical(|ui| {
                                 let color = if result.saved_bytes() >= 0 {
-                                    theme::ACCENT
+                                    theme::SUCCESS
                                 } else {
                                     theme::WARNING
                                 };
@@ -265,7 +266,7 @@ impl CompressorApp {
                                     RichText::new(format_savings(result.saved_bytes())).small(),
                                 );
                                 if let Some(warning) = &result.warning {
-                                    ui.colored_label(Color32::YELLOW, t.status_warning)
+                                    ui.colored_label(theme::WARNING, t.status_warning)
                                         .on_hover_text(warning);
                                 }
                             });
@@ -296,7 +297,7 @@ impl CompressorApp {
                                 .add_enabled(
                                     editable,
                                     egui::Button::new(
-                                        RichText::new("📁").size(12.0).color(theme::BLUE),
+                                        RichText::new("🗀").size(14.0).color(theme::BLUE),
                                     )
                                     .min_size(Vec2::new(28.0, 26.0)),
                                 )

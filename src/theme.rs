@@ -11,7 +11,12 @@ pub const BLUE: Color32 = Color32::from_rgb(96, 174, 239);
 pub const TEXT: Color32 = Color32::from_rgb(246, 239, 248);
 pub const MUTED: Color32 = Color32::from_rgb(165, 170, 199);
 pub const WARNING: Color32 = Color32::from_rgb(255, 197, 112);
-pub const DANGER: Color32 = Color32::from_rgb(255, 132, 159);
+/// Rosso aranciato, ben distinto dal rosa di `ACCENT`: solo errori ed eliminazioni.
+pub const DANGER: Color32 = Color32::from_rgb(255, 96, 82);
+/// Esiti positivi: spazio risparmiato e operazioni riuscite.
+pub const SUCCESS: Color32 = Color32::from_rgb(94, 214, 154);
+/// Sfondo di righe, pulsanti e celle selezionati.
+pub const SELECTION: Color32 = Color32::from_rgb(38, 62, 112);
 pub const GAP: f32 = 8.0;
 pub const PADDING: i8 = 16;
 
@@ -31,8 +36,15 @@ pub fn apply(ctx: &egui::Context) {
     style.visuals.faint_bg_color = PANEL;
     style.visuals.window_corner_radius = egui::CornerRadius::same(12);
     style.visuals.window_stroke = Stroke::new(1.0_f32, BORDER);
-    style.visuals.selection.bg_fill = Color32::from_rgb(42, 91, 91);
-    style.visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT);
+    style.visuals.selection.bg_fill = SELECTION;
+    // Nelle righe selezionate della tabella questo è anche il colore del testo.
+    style.visuals.selection.stroke = Stroke::new(1.0_f32, TEXT);
+    // Separatori e barra del titolo delle finestre: egui li disegna in grigio.
+    style.visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    style.visuals.widgets.open.weak_bg_fill = SURFACE;
+    style.visuals.widgets.open.bg_fill = SURFACE;
+    style.visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    style.visuals.widgets.open.corner_radius = egui::CornerRadius::same(8);
     style.visuals.slider_trailing_fill = true;
     for widget in [
         &mut style.visuals.widgets.inactive,
@@ -46,7 +58,7 @@ pub fn apply(ctx: &egui::Context) {
     style.visuals.widgets.inactive.weak_bg_fill = SURFACE;
     style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(43, 61, 78);
     style.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, BLUE);
-    style.visuals.widgets.active.bg_fill = Color32::from_rgb(37, 79, 79);
+    style.visuals.widgets.active.bg_fill = SELECTION;
     style.visuals.text_cursor.stroke = Stroke::new(2.0_f32, ACCENT);
     style
         .text_styles
@@ -151,7 +163,7 @@ pub fn card(ui: &mut egui::Ui, number: &str, title: &str, body: impl FnOnce(&mut
     ui.add_space(6.0);
 }
 
-/// Card compatta con checkbox integrata nella riga del titolo: quando è
+/// Card compatta con interruttore integrato nella riga del titolo: quando è
 /// disattivata si «spegne» visivamente (sfondo, bordo e testi attenuati).
 pub fn toggle_card(
     ui: &mut egui::Ui,
@@ -186,7 +198,7 @@ pub fn toggle_card(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(egui::Checkbox::without_text(enabled));
+                switch(ui, enabled, title);
                 ui.label(RichText::new(number).small().strong().color(num_color));
                 if ui
                     .add(
@@ -204,6 +216,88 @@ pub fn toggle_card(
             }
         });
     ui.add_space(6.0);
+}
+
+/// Finestra di dialogo centrata, con lo stesso margine dei pannelli.
+pub fn dialog(ctx: &egui::Context, id: &str) -> egui::Modal {
+    egui::Modal::new(egui::Id::new(id))
+        .frame(egui::Frame::popup(&ctx.style()).inner_margin(PADDING))
+}
+
+/// Interruttore acceso/spento per le sezioni delle impostazioni.
+fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(Vec2::new(34.0, 34.0), egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+    });
+    let track = egui::Rect::from_center_size(rect.center(), Vec2::new(34.0, 20.0));
+    let position = ui.ctx().animate_bool_responsive(response.id, *on);
+    let stroke = if response.hovered() || response.has_focus() {
+        Stroke::new(1.5_f32, BLUE)
+    } else {
+        Stroke::new(1.0_f32, if *on { ACCENT } else { MUTED })
+    };
+    ui.painter().rect(
+        track,
+        10.0,
+        if *on { ACCENT } else { BACKGROUND },
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    let x = egui::lerp(track.left() + 10.0..=track.right() - 10.0, position);
+    ui.painter().circle_filled(
+        egui::pos2(x, track.center().y),
+        6.0,
+        if *on { BACKGROUND } else { MUTED },
+    );
+    response
+}
+
+/// Casella quadrata con bordo visibile e riempimento quando è attiva: con lo
+/// stile dei pulsanti gli angoli la facevano sembrare una scelta singola.
+pub fn checkbox(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    checked: &mut bool,
+    text: &str,
+) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_width = 18.0;
+        ui.spacing_mut().icon_width_inner = 10.0;
+        let on = *checked;
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (widget, border) in [
+            (&mut widgets.inactive, MUTED),
+            (&mut widgets.hovered, BLUE),
+            (&mut widgets.active, BLUE),
+        ] {
+            widget.corner_radius = egui::CornerRadius::same(4);
+            widget.bg_fill = if on { ACCENT } else { BACKGROUND };
+            widget.bg_stroke = Stroke::new(1.0_f32, if on { ACCENT } else { border });
+            widget.fg_stroke = Stroke::new(2.0_f32, BACKGROUND);
+        }
+        ui.add_enabled(enabled, egui::Checkbox::new(checked, text))
+    })
+    .inner
+}
+
+/// Pulsante di una scelta esclusiva, evidenziato quando è quella attiva.
+pub fn choice<'a>(text: impl Into<egui::WidgetText>, selected: bool) -> egui::Button<'a> {
+    let button = egui::Button::new(text).selected(selected).corner_radius(8);
+    if selected {
+        button.stroke(Stroke::new(1.5_f32, BLUE))
+    } else {
+        button
+    }
+}
+
+/// Testo di esempio di un campo vuoto, attenuato per non sembrare già scritto.
+pub fn hint(text: &str) -> RichText {
+    RichText::new(text).color(MUTED.gamma_multiply(0.75))
 }
 
 /// Bottone principale, largo 230 px: la stessa misura del bottone

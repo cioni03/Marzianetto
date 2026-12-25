@@ -378,7 +378,7 @@ impl Updater {
         let t = i18n::get(settings.language);
         let mut changed = false;
         if self.prompting() {
-            egui::Modal::new(egui::Id::new("app_update")).show(ctx, |ui| {
+            crate::theme::dialog(ctx, "app_update").show(ctx, |ui| {
                 if let Some(info) = &self.info {
                     ui.heading(t.upd_none_title);
                     ui.label(info);

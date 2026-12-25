@@ -68,14 +68,21 @@ impl CompressorApp {
                         });
                     });
                     ui.spacing_mut().slider_width = ui.available_width();
-                    ui.add_enabled(
-                        !self.settings.convert_format
-                            || !matches!(
-                                self.settings.format,
-                                OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif
-                            ),
-                        egui::Slider::new(&mut self.settings.quality, 0..=100).show_value(false),
-                    );
+                    ui.scope(|ui| {
+                        // Con i colori della card il binario era invisibile e lo
+                        // slider sembrava finire prima del bordo.
+                        ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER;
+                        ui.visuals_mut().selection.bg_fill = theme::ACCENT;
+                        ui.add_enabled(
+                            !self.settings.convert_format
+                                || !matches!(
+                                    self.settings.format,
+                                    OutputFormat::Bmp | OutputFormat::Tiff | OutputFormat::Gif
+                                ),
+                            egui::Slider::new(&mut self.settings.quality, 0..=100)
+                                .show_value(false),
+                        );
+                    });
                     let hint = match (self.settings.convert_format, self.settings.format) {
                         (false, _) => t.hint_orig_format,
                         (true, OutputFormat::Png) => t.hint_png,
@@ -87,8 +94,13 @@ impl CompressorApp {
                         _ => t.hint_default_quality,
                     };
                     ui.label(RichText::new(hint).small().color(theme::MUTED));
-                    ui.checkbox(&mut self.settings.skip_if_larger, t.skip_if_larger)
-                        .on_hover_text(t.skip_if_larger_tip);
+                    theme::checkbox(
+                        ui,
+                        true,
+                        &mut self.settings.skip_if_larger,
+                        t.skip_if_larger,
+                    )
+                    .on_hover_text(t.skip_if_larger_tip);
                 } else {
                     ui.label(
                         RichText::new(t.encode_only_hint)
@@ -114,8 +126,7 @@ impl CompressorApp {
                         if column
                             .add_sized(
                                 [column.available_width(), 34.0],
-                                egui::Button::new(label)
-                                    .selected(self.settings.resize_edge == edge),
+                                theme::choice(label, self.settings.resize_edge == edge),
                             )
                             .clicked()
                         {
@@ -149,8 +160,7 @@ impl CompressorApp {
                     if ui
                         .add_sized(
                             [ui.available_width(), 34.0],
-                            egui::Button::new(text)
-                                .selected(self.settings.destination == destination),
+                            theme::choice(text, self.settings.destination == destination),
                         )
                         .clicked()
                     {
@@ -256,7 +266,7 @@ impl CompressorApp {
             },
         );
         if let Some(error) = &self.settings_error {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(theme::DANGER, error);
         }
     }
 }

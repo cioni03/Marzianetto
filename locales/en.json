@@ -55,7 +55,7 @@
   "drag_hint": "Drag files or folders. Hover a thumbnail to enlarge.",
   "no_filter_match": "No files match the filter.",
   "drop_title": "Drop your images here",
-  "drop_subtitle": "Drag images or entire folders here",
+  "drop_subtitle": "Entire folders work too, or add them with the buttons below",
   "choose_images": "Choose images",
   "choose_folder": "Choose folder",
   "fetch_from_web": "Fetch from web page",

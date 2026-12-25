@@ -238,7 +238,7 @@ impl CompressorApp {
                                     savings_percent(summary.input, summary.output)
                                 ),
                                 if summary.output <= summary.input {
-                                    theme::ACCENT
+                                    theme::SUCCESS
                                 } else {
                                     theme::WARNING
                                 },
@@ -284,12 +284,6 @@ impl CompressorApp {
                     let selected_count = self.selected_indices().len();
                     if selected_count > 0 {
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("{selected_count} {}", t.selected_suffix))
-                                .small()
-                                .color(theme::ACCENT)
-                                .strong(),
-                        );
                         if ui
                             .add_enabled(
                                 !blocked,
@@ -335,7 +329,13 @@ impl CompressorApp {
                                 .small()
                                 .color(theme::BLUE),
                         );
-                        if !self.rows.is_empty() {
+                    });
+                });
+                // Il filtro sta su una riga sua: accanto ai comandi della
+                // selezione veniva tagliato nelle finestre strette.
+                if !self.rows.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if !self.filter.is_empty()
                                 && ui.small_button("×").on_hover_text(t.clear_filter).clicked()
                             {
@@ -343,13 +343,23 @@ impl CompressorApp {
                             }
                             ui.add(
                                 theme::text_input(&mut self.filter)
-                                    .hint_text(t.filter_hint)
-                                    .desired_width(190.0),
+                                    .hint_text(theme::hint(t.filter_hint))
+                                    .desired_width(210.0),
                             );
-                        }
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(t.drag_hint).small().color(theme::MUTED),
+                                        )
+                                        .truncate(),
+                                    );
+                                },
+                            );
+                        });
                     });
-                });
-                ui.label(RichText::new(t.drag_hint).small().color(theme::MUTED));
+                }
                 ui.add_space(theme::GAP);
                 if self.rows.is_empty() {
                     self.empty_state(ui, blocked);

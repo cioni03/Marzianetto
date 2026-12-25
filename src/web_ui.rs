@@ -10,7 +10,7 @@ use crate::{
     theme,
     web::{self, DownloadEvent, ScanEvent, ScanOptions, WebImage},
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, TextureHandle, Vec2};
+use eframe::egui::{self, Pos2, Rect, Sense, TextureHandle, Vec2};
 use std::{
     path::PathBuf,
     sync::{
@@ -291,7 +291,7 @@ impl WebImport {
         }
         let t = i18n::get(settings.language);
         let downloading = self.download_rx.is_some();
-        egui::Modal::new(egui::Id::new("web_import")).show(ctx, |ui| {
+        theme::dialog(ctx, "web_import").show(ctx, |ui| {
             ui.set_min_width(780.0);
             ui.heading(if downloading {
                 t.web_downloading_title
@@ -325,9 +325,9 @@ impl WebImport {
                     .max_height(84.0)
                     .show(ui, |ui| {
                         let mut field = egui::TextEdit::multiline(&mut self.url)
-                            .hint_text(
+                            .hint_text(theme::hint(
                                 "https://esempio.it/galleria-1\nhttps://esempio.it/galleria-2",
-                            )
+                            ))
                             .desired_rows(3)
                             .desired_width(ui.available_width())
                             .margin(egui::Margin::symmetric(10, 7));
@@ -355,7 +355,7 @@ impl WebImport {
         ui.horizontal(|ui| {
             for (mode, label) in [(false, t.web_this_page), (true, t.web_whole_site)] {
                 if ui
-                    .add(egui::Button::new(label).selected(self.crawl_site == mode))
+                    .add(theme::choice(label, self.crawl_site == mode))
                     .clicked()
                 {
                     self.crawl_site = mode;
@@ -513,7 +513,7 @@ impl WebImport {
                             let (rect, response) =
                                 ui.allocate_exact_size(CELL, Sense::click_and_drag());
                             let fill = if item.selected {
-                                Color32::from_rgb(37, 79, 79)
+                                theme::SELECTION
                             } else {
                                 theme::SURFACE
                             };
@@ -581,7 +581,7 @@ impl WebImport {
                                             );
                                         }
                                         ui.horizontal(|ui| {
-                                            ui.checkbox(&mut item.selected, "");
+                                            theme::checkbox(ui, true, &mut item.selected, "");
                                             ui.label(
                                                 egui::RichText::new(item.caption())
                                                     .small()

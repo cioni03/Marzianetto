@@ -4,7 +4,9 @@ use crate::{
     importer::{self, ImportEvent},
     integration,
     mascot::{IdleMascot, MascotPlayer},
-    model::{format_bytes, format_savings, savings_percent, CompressionResult, Source},
+    model::{
+        format_bytes, format_label, format_savings, savings_percent, CompressionResult, Source,
+    },
     settings::{Destination, Language, OutputFormat, ResizeEdge, Settings},
     theme,
     web_ui::WebImport,

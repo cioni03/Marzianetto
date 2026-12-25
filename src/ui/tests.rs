@@ -274,7 +274,7 @@ fn row_action_icons_are_always_visible_and_stable() {
         let mut waiting: Vec<f32> = Vec::new();
         for shape in &output.shapes {
             if let egui::Shape::Text(text) = &shape.shape {
-                if text.galley.job.text.contains('🗑') || text.galley.job.text.contains('📁') {
+                if text.galley.job.text.contains('🗑') || text.galley.job.text.contains('🗀') {
                     icons += 1;
                     assert!(
                         text.pos.x + text.galley.size().x <= central_right + 1.0,
@@ -572,7 +572,7 @@ fn mass_selection_and_bulk_removal_removes_selected_rows() {
             }
         })
         .collect();
-    assert!(labels.iter().any(|l| l.contains("2 selezionate")));
+    assert!(labels.iter().any(|l| l.contains("2 / 5 selezionate")));
     assert!(labels.iter().any(|l| l.contains("Rimuovi selezionate (2)")));
 
     let _ = ctx.run(
@@ -811,5 +811,126 @@ fn shortcuts_do_not_reach_the_list_behind_a_dialog() {
             assert!(app.rows[0].selected, "{key:?}");
             assert!(app.work_rx.is_none(), "{key:?}");
         }
+    }
+}
+
+/// Alla larghezza minima la colonna delle azioni e i comandi della selezione
+/// finivano sotto il pannello delle impostazioni.
+#[test]
+fn list_fits_the_minimum_window_in_every_language() {
+    for language in Language::ALL {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings = Settings {
+            language,
+            ..Settings::default()
+        };
+        app.sort_column = Some(SortColumn::Savings);
+        for i in 0..40 {
+            let texture = ctx.load_texture(
+                format!("test-min-{i}"),
+                egui::ColorImage::new([1, 1], egui::Color32::BLACK),
+                Default::default(),
+            );
+            let path = PathBuf::from(format!("/tmp/cartella-con-nome-lungo/immagine-{i}.jpg"));
+            app.rows.push(Row {
+                source: Source {
+                    path: path.clone(),
+                    root: PathBuf::from("/tmp"),
+                    bytes: 1023 * 1024 * 1024,
+                    modified: None,
+                    format: "Jpeg".into(),
+                    dimensions: [12000, 12000],
+                },
+                texture,
+                status: if i % 2 == 0 {
+                    Status::Ready
+                } else {
+                    Status::Done(CompressionResult {
+                        path,
+                        input_bytes: 1023 * 1024 * 1024,
+                        output_bytes: 512 * 1024 * 1024,
+                        warning: Some("avviso".into()),
+                        original_retained: false,
+                    })
+                },
+                replaced: false,
+                selected: true,
+            });
+        }
+        let mut frame = eframe::Frame::_new_kittest();
+        for pass in 0..4 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1040.0, 680.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            // Al primo frame egui non conosce ancora la larghezza dei pannelli.
+            if pass == 0 {
+                continue;
+            }
+            let central_right = 1040.0 - 340.0;
+            let mut icons = 0;
+            for shape in &output.shapes {
+                let egui::Shape::Text(text) = &shape.shape else {
+                    continue;
+                };
+                // Solo ciò che sta nell'area centrale, tra le due barre.
+                if text.pos.x >= central_right || !(80.0..590.0).contains(&text.pos.y) {
+                    continue;
+                }
+                let label = &text.galley.job.text;
+                icons += usize::from(label.contains('🗀'));
+                // `rect` tiene conto dei testi allineati a destra.
+                let right = text.pos.x + text.galley.rect.right();
+                assert!(
+                    right <= central_right - 6.0,
+                    "{language:?}: «{label}» arriva a {right}"
+                );
+            }
+            assert!(icons > 0);
+        }
+    }
+}
+
+#[test]
+fn preferences_keep_the_close_button_inside_the_minimum_window() {
+    for language in Language::ALL {
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = CompressorApp::new(&cc, Vec::new());
+        app.settings.language = language;
+        app.show_preferences = true;
+        let mut frame = eframe::Frame::_new_kittest();
+        let close = i18n::get(language).close;
+        let mut bottom = None;
+        for _ in 0..4 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1040.0, 680.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| app.update(ctx, &mut frame),
+            );
+            bottom = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == close => {
+                    Some(text.pos.y + text.galley.size().y)
+                }
+                _ => None,
+            });
+        }
+        assert!(
+            bottom.is_some_and(|y| y < 670.0),
+            "{language:?}: {bottom:?}"
+        );
     }
 }
